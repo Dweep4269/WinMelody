@@ -1,7 +1,7 @@
 # Dashboard and Flyout UX Prototype
 
 Type: prototype
-Status: claimed
+Status: resolved
 
 ## Question
 
@@ -151,3 +151,8 @@ Manual review checklist: connect OnePlus Buds 3 (`063C14`); check header/battery
 - Physical 063C14 review of live controls/battery/wear/disconnect and tray interactions remains for the user.
 - Real Windows light-mode desktop and mixed-DPI/multi-monitor/auto-hide-taskbar visual check remain; the harness forced Light theme and used a magenta backdrop.
 - Dashboard-only radius polish (status pill 12 / inner surfaces 8) and prior follow-ups (toast stacking/DND, hotkeys/game detection, Windows App SDK notifications, PerMonitorV2 manifest, touch remapping, dual-device v2, custom EQ, artwork fallback) remain open.
+
+### 2026-12-20 — approved and resolved
+
+- User reviewed the ticket 06 prototype on 2026-12-20 and chose "Approve and resolve ticket 06". Approval covers commits `7b8ef7f` (capability-driven dashboard, flyout and connect states prototype), `3065aa7` (native Windows theme, WPF-UI typography and flyout polish) and `d43d37e` (opaque Fluent 8 popup chrome for flyout and toast).
+- Ticket resolved. Remaining open items are the known follow-ups: toast stacking and DND suppression, global hotkeys/game detection, PerMonitorV2 manifest, touch remapping gated by the backend, and hardware-only checks for `063C14` and multi-monitor DPI.

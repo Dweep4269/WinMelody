@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using BudsTrayApp.Core.Models;
+using BudsTrayApp.UI.ViewModels;
 
 namespace CatalogCheck;
 
@@ -24,6 +25,7 @@ internal static class Program
             CheckReferenceModel();
             CheckEqLabelsAndOverrides();
             CheckAddedAndFallbackModels();
+            CheckCapabilityPresentation();
             CheckNoStaleDataReferences(repoRoot);
         }
         catch (Exception ex)
@@ -376,6 +378,117 @@ internal static class Program
         Check(DeviceCapabilities.DetectById("065C14") == null, "dropped 065C14 not resolved");
         Check(DeviceCapabilities.DetectById("3D59CF") == null, "dropped 3D59CF not resolved");
         Eq(DeviceProfileLoader.LocalizedEqName("Clear & crisp"), "Clear & crisp", "English EQ label fallback");
+    }
+
+    private static void CheckCapabilityPresentation()
+    {
+        var b3 = DeviceCapabilities.DetectById("063C14", "OnePlus Buds 3");
+        Check(b3 != null, "presentation 063C14 resolves");
+        if (b3 != null)
+        {
+            var p = CapabilityPresentation.Build(b3);
+            Check(p.ShowAnc, "063C14 show ANC");
+            Eq(p.AncGroups.Count, 3, "063C14 ANC group count");
+            Eq(string.Join(",", p.AncGroups.Select(g => g.Key)), "NC,Transparency,Off", "063C14 ANC top-level order");
+            var nc = p.AncGroups.FirstOrDefault(g => g.Key == "NC");
+            Check(nc != null && !nc.Sendable && nc.Label == "Noise Cancellation", "063C14 NC parent label/sendability");
+            if (nc != null)
+            {
+                Eq(string.Join(",", nc.Children.Select(c => c.Label)), "Smart (Adaptive),Max,Moderate,Mild", "063C14 NC child labels");
+                Eq(string.Join(",", nc.Children.Select(c => c.ProtocolIndex)), "7,4,5,6", "063C14 NC child indices");
+                Check(nc.Children.All(c => c.Sendable), "063C14 NC children sendable");
+            }
+            var transparency = p.AncGroups.FirstOrDefault(g => g.Key == "Transparency");
+            var off = p.AncGroups.FirstOrDefault(g => g.Key == "Off");
+            Check(transparency is { Sendable: true, ProtocolIndex: 2 }, "063C14 Transparency option");
+            Check(off is { Sendable: true, ProtocolIndex: 0 }, "063C14 Off option");
+
+            var activeGroup = CapabilityPresentation.ApplyAncSelection(p.AncGroups, "Deep");
+            Check(activeGroup != null && activeGroup.Key == "NC" && activeGroup.IsSelected, "063C14 active NC parent");
+            if (nc != null)
+                Eq(string.Join(",", nc.Children.Where(c => c.IsSelected).Select(c => c.Key)), "Deep", "063C14 active child Deep");
+            CapabilityPresentation.ApplyAncSelection(p.AncGroups, "Off");
+            Check(off is { IsSelected: true } && nc is { IsSelected: false }, "063C14 Off selection clears NC");
+            Check(CapabilityPresentation.ApplyAncSelection(p.AncGroups, "?") == null, "063C14 unknown ANC selection clears state");
+
+            Check(p.ShowEq, "063C14 show EQ");
+            Eq(string.Join(",", p.EqPresets.Select(e => e.Label)), "Balanced (Default),Bass,Clear Vocals,Bold", "063C14 EQ labels ordered");
+            Eq(string.Join(",", p.EqPresets.Select(e => e.Id)), "0,1,2,3", "063C14 EQ ids ordered");
+
+            Check(p.ShowSpatialAudio && !p.ShowSpatialSound, "063C14 spatial audio visible before probe");
+            var v2 = DeviceCapabilities.DetectById("063C14", "OnePlus Buds 3")!;
+            v2.ResolveSpatialProtocol(new HashSet<ushort> { 0x012A });
+            var pv2 = CapabilityPresentation.Build(v2);
+            Check(pv2.ShowSpatialAudio && !pv2.ShowSpatialSound, "063C14 spatial audio V2 after probe");
+            var legacy = DeviceCapabilities.DetectById("063C14", "OnePlus Buds 3")!;
+            legacy.ResolveSpatialProtocol(new HashSet<ushort>());
+            var plegacy = CapabilityPresentation.Build(legacy);
+            Check(!plegacy.ShowSpatialAudio && plegacy.ShowSpatialSound, "063C14 spatial sound legacy after probe");
+
+            Check(p.ShowBassEngine, "063C14 show bass");
+            Check(!p.ShowGameMode, "063C14 hide game mode");
+            Check(p.ShowDualDevice && !p.ShowDualDeviceManage, "063C14 dual device toggle (v1, no manage)");
+            Check(p.ShowTouchControls, "063C14 show touch controls");
+            Check(p.ShowWearDetection, "063C14 show wear detection");
+            Check(p.ShowFindDevice, "063C14 show find device");
+            Check(p.ShowDeviceInfo && p.HasAnyControls, "063C14 device info and controls");
+        }
+
+        var minimal = DeviceCapabilities.DetectById("066812", "realme Buds Air8");
+        Check(minimal != null, "presentation 066812 resolves");
+        if (minimal != null)
+        {
+            var p = CapabilityPresentation.Build(minimal);
+            Check(!p.ShowAnc && p.AncGroups.Count == 0, "066812 hides ANC");
+            Check(!p.ShowEq, "066812 hides EQ");
+            Eq(p.EqPresets.Count, 1, "066812 EQ fallback count");
+            Eq(p.EqPresets[0].Label, "Default", "066812 EQ fallback label");
+            Eq(p.EqPresets[0].Id, (byte)0, "066812 EQ fallback id");
+            Check(!p.ShowSpatialAudio && !p.ShowSpatialSound, "066812 hides spatial");
+            Check(!p.ShowBassEngine, "066812 hides bass");
+            Check(!p.ShowGameMode, "066812 hides game mode");
+            Check(!p.ShowDualDevice && !p.ShowDualDeviceManage, "066812 hides dual device");
+            Check(!p.ShowTouchControls, "066812 hides touch controls");
+            Check(!p.ShowWearDetection, "066812 hides wear detection");
+            Check(p.ShowFindDevice, "066812 shows find device");
+        }
+
+        var encoFree = DeviceCapabilities.DetectById("060410", "OPPO Enco Free");
+        Check(encoFree != null, "presentation 060410 resolves");
+        if (encoFree != null)
+        {
+            var p = CapabilityPresentation.Build(encoFree);
+            Check(!p.ShowAnc && !p.ShowEq && !p.ShowSpatialAudio && !p.ShowSpatialSound &&
+                  !p.ShowBassEngine && !p.ShowGameMode && !p.ShowDualDevice,
+                "060410 hides unsupported sections");
+            Check(p.ShowTouchControls, "060410 catalog touch controls visible");
+        }
+
+        var flowBuds = DeviceCapabilities.DetectById("067414");
+        if (flowBuds != null)
+        {
+            var p = CapabilityPresentation.Build(flowBuds);
+            Check(p.ShowGameMode, "067414 game mode visible");
+            Check(p.ShowTouchControls, "067414 touch controls visible");
+        }
+
+        var empty = CapabilityPresentation.Build(new DeviceCapabilities());
+        Check(empty.AncGroups.Count == 0 && !empty.ShowAnc, "empty caps no ANC");
+        Check(!empty.ShowEq && empty.EqPresets.Count == 1 && empty.EqPresets[0].Label == "Default" && empty.EqPresets[0].Id == 0,
+            "empty caps Default EQ fallback");
+        Check(!empty.ShowSpatialAudio && !empty.ShowSpatialSound && !empty.ShowBassEngine && !empty.ShowGameMode &&
+              !empty.ShowDualDevice && !empty.ShowTouchControls && !empty.ShowWearDetection && !empty.ShowFindDevice,
+            "empty caps hide controls");
+        Check(!empty.HasAnyControls, "empty caps minimal device");
+        Check(CapabilityPresentation.ApplyAncSelection(empty.AncGroups, "Deep") == null, "empty ANC selection safe");
+
+        var nullSections = CapabilityPresentation.Build(null);
+        Check(nullSections.EqPresets.Count == 1 && !nullSections.HasAnyControls, "null caps safe fallback");
+
+        var unknown = CapabilityPresentation.Build(DeviceCapabilities.Detect("Brand New Unrecognized Model"));
+        Check(unknown.AncGroups.Count == 0 && !unknown.ShowAnc && !unknown.ShowEq &&
+              unknown.EqPresets.Count == 1 && unknown.EqPresets[0].Label == "Default" && !unknown.HasAnyControls,
+            "unknown model safe defaults");
     }
 
     private static void CheckNoStaleDataReferences(string repoRoot)

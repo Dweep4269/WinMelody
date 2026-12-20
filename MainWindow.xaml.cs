@@ -8,20 +8,34 @@ namespace BudsTrayApp;
 
 public partial class MainWindow : FluentWindow
 {
+    private bool _allowClose;
+
     public MainWindow(MainViewModel viewModel)
     {
         InitializeComponent();
         DataContext = viewModel;
 
-        // Watch for Windows theme changes (Dark/Light) and apply to window
+        // Follow the Windows light/dark theme and accent colour via WPF-UI.
         SystemThemeWatcher.Watch(this);
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
-        e.Cancel = true;
-        Hide();
+        if (!_allowClose)
+        {
+            e.Cancel = true;
+            Hide();
+            base.OnClosing(e);
+            return;
+        }
         base.OnClosing(e);
+    }
+
+    /// <summary>Closes the dashboard for real (used by the tray Exit action).</summary>
+    public void CloseForExit()
+    {
+        _allowClose = true;
+        Close();
     }
 
     protected override void OnStateChanged(EventArgs e)

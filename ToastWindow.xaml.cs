@@ -1,8 +1,12 @@
 using System;
+using System.Diagnostics;
+using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using BudsTrayApp.UI;
 using BudsTrayApp.UI.ViewModels;
 
 namespace BudsTrayApp;
@@ -14,84 +18,114 @@ public partial class ToastWindow : Window
         InitializeComponent();
     }
 
-    public static Task ShowConnectedAsync(string deviceName, int leftBattery, int rightBattery, int caseBattery, string? imageUri = null)
+    protected override void OnSourceInitialized(EventArgs e)
     {
-        return System.Windows.Application.Current.Dispatcher.InvokeAsync(async () =>
-        {
-            var toast = new ToastWindow();
-            toast.TitleText.Text = string.IsNullOrWhiteSpace(deviceName) ? "OnePlus Buds" : deviceName;
-            toast.LText.Text = leftBattery >= 0 ? $"{leftBattery}%" : "-%";
-            toast.RText.Text = rightBattery >= 0 ? $"{rightBattery}%" : "-%";
-            toast.CText.Text = caseBattery >= 0 ? $"{caseBattery}%" : "-%";
-
-            if (!string.IsNullOrEmpty(imageUri))
-            {
-                try
-                {
-                    var bmp = new BitmapImage();
-                    bmp.BeginInit();
-                    bmp.UriSource = new Uri(imageUri, UriKind.RelativeOrAbsolute);
-                    bmp.CacheOption = BitmapCacheOption.OnLoad;
-                    bmp.EndInit();
-                    toast.BudsImage.Source = bmp;
-                }
-                catch { }
-            }
-            else
-            {
-                try
-                {
-                    var bmp = new BitmapImage(new Uri(MainViewModel.DefaultPlaceholderImage));
-                    toast.BudsImage.Source = bmp;
-                }
-                catch { }
-            }
-
-            toast.Opacity = 0;
-            toast.WindowStartupLocation = WindowStartupLocation.Manual;
-
-            var area = SystemParameters.WorkArea;
-            toast.Left = area.Right - toast.Width - 16;
-            toast.Top = area.Bottom - toast.Height - 16;
-
-            toast.Show();
-
-            var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
-            toast.BeginAnimation(OpacityProperty, fadeIn);
-
-            await Task.Delay(3000);
-
-            var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(300));
-            fadeOut.Completed += (s, e) => toast.Close();
-            toast.BeginAnimation(OpacityProperty, fadeOut);
-        }).Task;
+        base.OnSourceInitialized(e);
+        WindowPlacement.MakeToolWindowNoActivate(this);
     }
 
-    public static Task ShowDisconnectedAsync()
+    public static Task ShowConnectedAsync(string deviceName, int leftBattery, int rightBattery, int caseBattery, string? imageUri = null)
     {
-        return System.Windows.Application.Current.Dispatcher.InvokeAsync(async () =>
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null) return Task.CompletedTask;
+
+        return dispatcher.InvokeAsync<Task>(() => ShowConnectedCoreAsync(deviceName, leftBattery, rightBattery, caseBattery, imageUri))
+            .Task.Unwrap();
+    }
+
+    public static Task ShowDisconnectedAsync(string? deviceName = null)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null) return Task.CompletedTask;
+
+        return dispatcher.InvokeAsync<Task>(() => ShowDisconnectedCoreAsync(deviceName))
+            .Task.Unwrap();
+    }
+
+    private static async Task ShowConnectedCoreAsync(string deviceName, int leftBattery, int rightBattery, int caseBattery, string? imageUri)
+    {
+        var toast = new ToastWindow();
+        toast.TitleText.Text = string.IsNullOrWhiteSpace(deviceName) ? "WinMelody" : deviceName;
+        toast.LText.Text = FormatBattery(leftBattery);
+        toast.RText.Text = FormatBattery(rightBattery);
+        toast.CText.Text = FormatBattery(caseBattery);
+        toast.BudsImage.Source = LoadImage(imageUri);
+
+        await ShowAnimatedAsync(toast);
+    }
+
+    private static async Task ShowDisconnectedCoreAsync(string? deviceName)
+    {
+        var toast = new ToastWindow();
+        toast.ConnectedPanel.Visibility = Visibility.Collapsed;
+        toast.DisconnectedPanel.Visibility = Visibility.Visible;
+        toast.DisconnectedTitleText.Text = string.IsNullOrWhiteSpace(deviceName) ? "WinMelody" : deviceName;
+
+        await ShowAnimatedAsync(toast);
+    }
+
+    private static async Task ShowAnimatedAsync(ToastWindow toast)
+    {
+        toast.Opacity = 0;
+        toast.WindowStartupLocation = WindowStartupLocation.Manual;
+        toast.Show();
+        toast.UpdateLayout();
+        WindowPlacement.PlaceBottomRight(toast, 12);
+
+        var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+        toast.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = easeOut });
+        toast.SlideTransform.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = easeOut });
+
+        await Task.Delay(3000);
+
+        var easeIn = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = easeIn };
+        fadeOut.Completed += (s, e) => toast.Close();
+        toast.BeginAnimation(OpacityProperty, fadeOut);
+        toast.SlideTransform.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(0, 8, TimeSpan.FromMilliseconds(180)) { EasingFunction = easeIn });
+    }
+
+    private static string FormatBattery(int value) => value >= 0 ? $"{value}%" : "—";
+
+    private static BitmapImage? LoadImage(string? imageUri)
+    {
+        try
         {
-            var toast = new ToastWindow();
-            toast.ConnectedPanel.Visibility = Visibility.Collapsed;
-            toast.DisconnectedPanel.Visibility = Visibility.Visible;
+            if (!string.IsNullOrWhiteSpace(imageUri))
+            {
+                if (Uri.TryCreate(imageUri, UriKind.Absolute, out _) || File.Exists(imageUri))
+                {
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.UriSource = new Uri(imageUri, UriKind.RelativeOrAbsolute);
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.EndInit();
+                    image.Freeze();
+                    return image;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[ToastWindow] image load failed: {ex.Message}");
+        }
 
-            toast.Opacity = 0;
-            toast.WindowStartupLocation = WindowStartupLocation.Manual;
-
-            var area = SystemParameters.WorkArea;
-            toast.Left = area.Right - toast.Width - 16;
-            toast.Top = area.Bottom - toast.Height - 16;
-
-            toast.Show();
-
-            var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
-            toast.BeginAnimation(OpacityProperty, fadeIn);
-
-            await Task.Delay(3000);
-
-            var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(300));
-            fadeOut.Completed += (s, e) => toast.Close();
-            toast.BeginAnimation(OpacityProperty, fadeOut);
-        }).Task;
+        try
+        {
+            var placeholder = new BitmapImage();
+            placeholder.BeginInit();
+            placeholder.UriSource = new Uri(MainViewModel.DefaultPlaceholderImage);
+            placeholder.CacheOption = BitmapCacheOption.OnLoad;
+            placeholder.EndInit();
+            placeholder.Freeze();
+            return placeholder;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[ToastWindow] placeholder image load failed: {ex.Message}");
+            return null;
+        }
     }
 }

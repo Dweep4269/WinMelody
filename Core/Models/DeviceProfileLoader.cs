@@ -191,6 +191,18 @@ public static class DeviceProfileLoader
             caps.SupportSpp = sp.GetBoolean();
         caps.IsSupported = caps.SupportSpp && caps.ProtocolType != 0;
 
+        if (entry.TryGetProperty("touchControls", out var touchEl) && touchEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in touchEl.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Array && prop.Value.GetArrayLength() > 0)
+                {
+                    caps.HasTouchControls = true;
+                    break;
+                }
+            }
+        }
+
         if (!entry.TryGetProperty("capabilities", out var func) || func.ValueKind != JsonValueKind.Object) return caps;
 
         if (func.TryGetProperty("spatialTypes", out var st) && st.ValueKind == JsonValueKind.Array)
@@ -318,6 +330,7 @@ public static class DeviceProfileLoader
         }
 
         var eqMap = new Dictionary<byte, string>();
+        bool hasCatalogPresets = false;
         if (entry.TryGetProperty("equalizerPresets", out var presets) && presets.ValueKind == JsonValueKind.Array)
         {
             foreach (var mode in presets.EnumerateArray())
@@ -330,10 +343,12 @@ public static class DeviceProfileLoader
                     var label = lbl.GetString();
                     if (!string.IsNullOrEmpty(label)) displayName = label!;
                 }
+                hasCatalogPresets = true;
                 if (!eqMap.ContainsKey(idx)) eqMap[idx] = displayName;
             }
         }
         if (eqMap.Count == 0) eqMap[0] = _catalog.EqDefaultLabel;
+        caps.HasEqPresets = hasCatalogPresets && eqMap.Count > 0;
         ApplyEqNames(caps, eqMap);
         return caps;
     }

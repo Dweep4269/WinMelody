@@ -52,6 +52,8 @@ public class DeviceCapabilities
     public bool HasAutoSwitchLink { get; set; }
     public bool HasFindDevice { get; set; }
     public bool HasKeyFunction { get; set; }
+    /// <summary>Catalog touchControls metadata (media/call/music/lists gestures) is present for this model.</summary>
+    public bool HasTouchControls { get; set; }
     public bool HasClickTakePic { get; set; }
     public bool HasZenMode { get; set; }
     public bool HasEarScan { get; set; }
@@ -124,6 +126,8 @@ public class DeviceCapabilities
 
     public Dictionary<string, byte> EqPresets { get; set; } = new();
     public Dictionary<byte, string> EqNames { get; set; } = new();
+    /// <summary>True when the catalog lists real equalizer presets (not only the Default fallback).</summary>
+    public bool HasEqPresets { get; set; }
 
     public int[] CustomEqFrequencies { get; set; } = Array.Empty<int>();
     public int CustomEqMaxPresets { get; set; }

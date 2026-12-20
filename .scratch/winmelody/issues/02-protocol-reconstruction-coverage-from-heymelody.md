@@ -1,10 +1,21 @@
 # Protocol Reconstruction Coverage from HeyMelody
 
 Type: research
-Status: open
+Status: resolved
 
 ## Question
 
 Inventory HeyMelody's Bluetooth protocol layer across the parity feature surface (framing/transport, handshake, ANC, EQ/custom EQ, spatial audio, game mode, dual/multi-device, find device, toggles, firmware/codec info); what does the APK alone prove vs what needs HCI snoop/live Buds 3 captures; how does it map onto replacing Core/ behind IPodManager, IPodTransport, DeviceProfileLoader?
 
 ## Answer
+
+- **Verdict:** the HeyMelody 116.9.0 Java and resources establish the **request side of OPOv1 for essentially the full parity surface** (command IDs, payload layouts, feature IDs, capability table, profile-driven gating, mode trees, enum meanings) and the shared link framing. Response/event routing is only partly recoverable from the APK because the main receive dispatchers were jadx stubs; live `063C14` captures are required for that side.
+- **Link framing and transport (proven):** SPP and GATT share the same OPOv1 link layer — `0xAA` start byte, varint length, control/FSN bits, and a 5-byte TLV header (`cmd u16 LE`, `seq u8`, `payLen u16 LE`), with frame splitting/reassembly and escaping. Official GATT write/notify characteristics are `0100079A-D102-11E1-9B23-00025B00A5A5` / `0200079A-D102-11E1-9B23-00025B00A5A5`; RFCOMM opens `00001107-D102-11E1-9B23-00025B00A5A5`.
+- **No HELLO/REGISTER auth in the official 116.9.0 Java path (proven absent):** the old root-README HELLO + `B5 50 A0 69` token flow is not evidenced in the APK; `register` hits are notification registration (`0x0200`/`0x0201`/`0x0205`). If Buds 3 firmware requires it, that is a device-firmware finding to verify by capture.
+- **ACK/transaction model (proven):** per-address incrementing `seq` (0–255); pending packets are keyed by `(seq << 16) | (cmd & 0x7FFF)`; timeout synthesises status `{6}`; set responses read `status = payload[0]`, `rspValue = payload[1]`.
+- **Capabilities and probes (proven/partial):** `0x0100` → `0x8100` bitmap (≤66 bits, matching Core's 66-row table); batch probe `0x010D` `[count][featureIds…]`; notification registration via `0x0201`/`0x0205`; response parsers must skip `[status][count]` bytes. Core's probe list is only a subset of official's.
+- **Feature coverage — request side proven:** ANC mode tree (`0x010C`/`0x0404`), smart/realtime ANC, long-press ANC lists, master EQ (`0x0406`/`0x010F`), custom 6-band EQ (`0x0122`/`0x0418`), spatial audio legacy (`0x0403` feature `0x1B`) and 3-mode (`0x012A`/`0x0422`), game mode (`0x0403` features `0x06`/`0x28`, `0x0420`), game sound + mutex (`0x012B`/`0x0423`), dual/multi-device (`0x0403` feature `0x11`, `0x0112`/`0x0429`/`0x0132`), related device (`0x0408`), find device (`0x0400`), vocal/hearing/long-power toggles, high-audio codec (`0x0123`/`0x041A`/`0x0114`), firmware channel (`0x0300`–`0x0306`).
+- **Ported backend divergences to fix (proven):** wrong GATT UUIDs (`0000079B`/`0000079C`) and a bare 5-byte GATT header with no `0xAA`; wrong SPP RFCOMM UUID (`0000079A` instead of `00001107-…`); `SppFrameCodec` is a single-frame, 1-byte-length codec with no control/FSN or multi-frame support; battery, wear and feature-status parsers mishandle status/count bytes and the wear bitfield; `RelatedDeviceInfoPayload` reads the wrong type byte; `0x0132` is sent empty instead of `[1]`/`[2]`; game-sound off payload is wrong; `0x0109`, `0x010B`, `0x010C {3,1}`, `0x041F` and parameterised `0x0112`/`0x0132` are never sent; no dual-transport routing.
+- **APK proves vs needs capture:** high confidence for commands, payloads, framing, capability/feature tables and gating; medium (inferred) for response wiring; low/unverified for real device answers, ACK/echo bytes, timing, multi-frame behaviour on Windows transport paths, and everything `063C14` colour 3 specific (ticket 09).
+- **Mapping to seams:** replace the framing/transport behind `IPodTransport`/`IFrameCodec` (correct UUIDs, full `0xAA` varint/TLV codec with multi-frame, dual-transport routing), the catalog/capability tables behind `DeviceProfileLoader`, and the command/ACK/probe layer behind `IPodManager`/`PodManager`; replacement order and parity tests belong to ticket 07.
+- [Full report](../research/02-protocol-reconstruction-coverage-from-heymelody.md)

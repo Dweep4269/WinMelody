@@ -28,7 +28,11 @@ A build-ready route for WinMelody: a public, capability-driven Windows 11 compan
 
 ## Decisions so far
 
-<!-- One line per closed ticket: - [<closed ticket title>](issues/NN-slug.md): <one-line gist of the answer>. Empty until tickets resolve. -->
+- [Device Catalog Reconstruction from HeyMelody](issues/01-device-catalog-reconstruction-from-heymelody.md): HeyMelody 116.9.0 bundles an AES-256-GCM+GZIP encrypted 82-model export catalog (OPPO 52, OnePlus 30, no realme) whose key derives from the APK signing cert; 82-model catalog + EQ labels are regenerable; the current 137-model Data/DeviceModels.json is not from 116.9.0, so rebuilding 137 models needs another primary source (likely com.oplus.melody 16.7/16.8). Note sources/resources in the workspace are 116.5.0, not 116.9.0.
+- [Protocol Reconstruction Coverage from HeyMelody](issues/02-protocol-reconstruction-coverage-from-heymelody.md): 116.9.0 establishes the request side of OPOv1 and 0xAA varint/TLV link framing for the full parity surface; no HELLO/REGISTER auth exists in the official Java path; response/event routing needs 063C14 captures; the ported backend has wrong GATT/RFCOMM UUIDs, single-frame codec limits and several payload/parse bugs.
+- [Touch/Key Remapping Feasibility](issues/03-touch-key-remapping-feasibility.md): INCLUDE — query 0x0108/0x8108, set 0x0401/0x8401 gated by capability bit 3; 063C14 has control/callControl definitions; the port wrongly gates on a nonexistent keyFunction JSON flag and uses 0x0402; runtime still needs a 063C14 probe/write test.
+- [Official Artwork and Colour Resolution](issues/04-official-artwork-and-colour-resolution.md): Color ID comes from the earbud via 0x010B/0x810B (063C14 has no catalog defaultColor; never assume colour 3 from catalog); 116.9.0 uses versionCode 16009000/channel 2 and different eu/us keys, SHA-256 mismatch must reject the ZIP, popup goes through personalize/get_default_theme; hardware reply and live server tolerance unverified.
+- [Windows 11 Integration Feasibility](issues/05-windows-11-integration-feasibility.md): all six areas are feasible unpackaged (NotifyIcon + separate WPF flyout with PerMonitorV2 manifest and physical-pixel anchoring; RegisterHotKey on a hidden HwndSource; fullscreen/notification-state heuristic for game detection; custom WPF popup; Windows App SDK AppNotificationManager for OS toasts — current raw WinRT ToastHelper is broken; HKCU Run with --tray); prototype must test DPI/multi-monitor/toast/game edge cases.
 
 ## Not yet specified
 
@@ -37,7 +41,8 @@ A build-ready route for WinMelody: a public, capability-driven Windows 11 compan
 - Artwork caching and failure states in the UI (missing package, failed fetch, unknown colour, offline).
 - Verification approach for models other than `063C14` (how to gain confidence across the other 136 models without hardware proof).
 - Packaging, installer, code signing, update mechanism, and the final licence and cleanup once GPL-3.0 is exited.
-- Touch-remapping UX, if protocol research shows remapping is feasible.
+- Touch-remapping UX and write-safety behaviour (research says include; hardware probe pending).
+- OS notification mechanism choice (Windows App SDK AppNotificationManager dependency vs custom WPF popup/raw WinRT shortcut).
 
 ## Out of scope
 

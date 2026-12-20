@@ -32,11 +32,15 @@
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
 
+            <!-- Popup chrome: opaque elevated surface + opaque 1px edge, Windows 11 popup radius (8).
+                 WPF-UI 4.3 Stroke brushes are translucent, so the edge uses opaque SolidBackground theme brushes:
+                 background Quarternary #FF2C2C2C (dark) / #FFFFFFFF (light);
+                 edge BaseAlt #FF0A0A0A (dark) / #FFDADADA (light). -->
             <Style x:Key="PopupCardStyle" TargetType="Border">
-                <Setter Property="Background" Value="{ui:ThemeResource SolidBackgroundFillColorSecondaryBrush}" />
-                <Setter Property="BorderBrush" Value="{ui:ThemeResource ControlStrokeColorDefaultBrush}" />
+                <Setter Property="Background" Value="{ui:ThemeResource SolidBackgroundFillColorQuarternaryBrush}" />
+                <Setter Property="BorderBrush" Value="{ui:ThemeResource SolidBackgroundFillColorBaseAltBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="CornerRadius" Value="8" />
             </Style>
 
             <Style x:Key="SelectablePillButtonStyle" TargetType="{x:Type ui:Button}"

@@ -23,6 +23,7 @@ public partial class HoverWindow : Window
     private const int DWMWCP_ROUND = 2;
 
     private bool _isHiding;
+    private double _restingTop;
 
     public event EventHandler? OpenDashboardRequested;
 
@@ -61,13 +62,22 @@ public partial class HoverWindow : Window
     public void PlayShowAnimation()
     {
         _isHiding = false;
+        BeginAnimation(OpacityProperty, null);
+        BeginAnimation(TopProperty, null);
+        _restingTop = Top;
+        double targetTop = _restingTop;
+        Top = targetTop;
+        Opacity = 0;
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180))
         {
             EasingFunction = ease,
         });
-        SlideTransform.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty,
-            new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+        // Slide the whole opaque window (no transparent margin needed, so nothing clips).
+        BeginAnimation(TopProperty, new DoubleAnimation(targetTop + 8, targetTop, TimeSpan.FromMilliseconds(200))
+        {
+            EasingFunction = ease,
+        });
     }
 
     /// <summary>Quick fade + slide out, then hides the window for reuse.</summary>
@@ -76,26 +86,30 @@ public partial class HoverWindow : Window
         if (!IsVisible || _isHiding) return;
         _isHiding = true;
 
+        double currentTop = Top;
         var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
         var fade = new DoubleAnimation(Opacity, 0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease };
         fade.Completed += (s, e) =>
         {
             if (!_isHiding) return;
             _isHiding = false;
-            Hide();
             BeginAnimation(OpacityProperty, null);
+            BeginAnimation(TopProperty, null);
+            Top = _restingTop;
+            Hide();
             Opacity = 1;
-            SlideTransform.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
-            SlideTransform.Y = 0;
         };
         BeginAnimation(OpacityProperty, fade);
-        SlideTransform.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty,
-            new DoubleAnimation(0, 6, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+        BeginAnimation(TopProperty, new DoubleAnimation(currentTop, currentTop + 6, TimeSpan.FromMilliseconds(140))
+        {
+            EasingFunction = ease,
+        });
     }
 
     private void OpenDashboard_Click(object sender, RoutedEventArgs e)
     {
         BeginAnimation(OpacityProperty, null);
+        BeginAnimation(TopProperty, null);
         _isHiding = false;
         Hide();
         OpenDashboardRequested?.Invoke(this, EventArgs.Empty);

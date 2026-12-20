@@ -15,14 +15,7 @@
 
     <Border x:Name="RootCard"
             Style="{StaticResource PopupCardStyle}"
-            Padding="16"
-            Margin="10">
-        <Border.RenderTransform>
-            <TranslateTransform x:Name="SlideTransform" Y="0" />
-        </Border.RenderTransform>
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.35" Color="Black" />
-        </Border.Effect>
+            Padding="16">
         <StackPanel>
             <!-- Header: device identity + status + open dashboard -->
             <Grid>

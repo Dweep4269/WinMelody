@@ -100,3 +100,54 @@ Manual review checklist: connect OnePlus Buds 3 (`063C14`); check header/battery
 - Physical `063C14` review of live ANC/EQ/spatial/bass/dual/wear/find commands, battery reports, disconnect transitions and tray click/Escape/DPI behaviour remains for the user.
 - A real Windows light-mode first launch and live OS theme toggle should be observed on hardware (harness forced light theme because the test machine is dark); mixed-DPI/multi-monitor/auto-hide-taskbar placement still needs visual confirmation with a PerMonitorV2 manifest (follow-up).
 - Existing follow-ups unchanged: toast stacking/fullscreen-DND suppression, hotkeys/game detection, low-battery OS notification via Windows App SDK, touch remapping/dual-device v2 management, custom EQ editor, official artwork fallback.
+
+### 2026-12-20 — popup chrome fix: opaque 8px edge, zero transparent band (flyout + toast)
+
+**Scope and user feedback**
+
+- Feedback: the compact dashboard/tray flyout had a washed semi-transparent border and over-rounded corners. A later report about a wide transparent edge was clarified to refer to the compact flyout (`HoverWindow`), not the main Mica window; `MainWindow.xaml/.cs` was left untouched on that correction. `ToastWindow` shared the same `PopupCardStyle`, `Margin="10"` band and `DropShadowEffect`, so the same fix was applied to both popups.
+
+**Opaque stroke chosen (verified from WPF-UI 4.3 theme dictionaries)**
+
+- Inspected actual WPF-UI 4.3 theme brush values in both themes: `ControlStrokeColorDefaultBrush` = `#12FFFFFF` (A=18) dark / `#0F000000` (A=15) light; `DividerStrokeColorDefaultBrush` = `#15FFFFFF` (A=21) / `#0F000000` (A=15); `ControlStrokeColorSecondaryBrush` = `#18FFFFFF` (A=24) / `#29000000` (A=41) — all translucent. `CardStrokeColorDefaultSolidBrush` is opaque (`#FF1C1C1C` / `#FFEBEBEB`) but equals the old dark surface, so it cannot serve as an edge.
+- Chosen opaque built-in theme brushes in `App.xaml` `PopupCardStyle`: background `SolidBackgroundFillColorQuarternaryBrush` = **`#FF2C2C2C` dark / `#FFFFFFFF` light (A=255 in both)**; 1px border `SolidBackgroundFillColorBaseAltBrush` = **`#FF0A0A0A` dark / `#FFDADADA` light (A=255 in both)**. Both follow light/dark automatically via WPF-UI dynamic theme resources.
+- Outer corner radius changed `12` → `8`, matching verified WPF-UI `PopupCornerRadius` (`8,8,8,8`). `BorderThickness` stays `1`.
+
+**Shadow / transparent band / animation / placement**
+
+- Removed the `DropShadowEffect` (`BlurRadius=18`, `ShadowDepth=4`, `Opacity=0.35`) and the `Margin="10"` transparent band from both `HoverWindow` and `ToastWindow`; `RootCard` now fills the whole popup window (0 DIP transparent margin).
+- Slide/fade preserved without clipping by animating the whole opaque window's `Top` (±8 DIP in / +6 DIP out) plus `Opacity` (180–200 ms ease-out in, 140–180 ms ease-in out), instead of translating a card inside margin. No transparent allowance is needed and the window moves as one piece; harness sampled mid-show `Top=41.95` DIP between 48 and 40, confirming the slide animates; `HoverWindow` restores its resting `Top` after closing animation for reuse.
+- Placement: `WindowPlacement.PlaceBottomRight` uses `ActualWidth/ActualHeight` and `marginDip=12`; since the window now equals the card bounds, the visual gap is exactly 12 DIP (previously 22 DIP because of the 10 DIP card margin). No formula change needed; measured toast gap to the primary working area in harness was right 18 px / bottom 17 px at 150% DPI (12 DIP target, 1 px rounding).
+- Added `DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE` (attribute 34, `0xFFFFFFFE`) in `WindowPlacement.MakeToolWindow` / `MakeToolWindowNoActivate` so Windows 11 stops overlaying a translucent active-window outline on top of the opaque card border; first edge pixels in screen captures are now the chosen opaque border colors.
+
+**Measured band widths (screenshots over a magenta backdrop at 150% DPI)**
+
+- **Before:** `HoverWindow` window 360 DIP / `RootCard` 340 DIP due `Margin=10` → **10 DIP (15 physical px) transparent band on every side**, plus the `DropShadowEffect` halo drawn into the band and a separate translucent DWM window outline outside the card (capture: window edge x=24, card interior began x=41). `ToastWindow` had the same 10 DIP band (window 320 DIP / card 300 DIP).
+- **After:** window equals card (`HoverWindow` render capture 360 px wide = 360 DIP; `ToastWindow` 320 px = 320 DIP). Screen-capture background-band scan at left/right/top/bottom = **0/0/0/0 physical px** for flyout and **0/0/0/0–1 px** for toast (1 px is the fractional-DPI/rounded-corner edge antialias), with first opaque pixels `(10,10,10)` = `#0A0A0A` dark and `(218,218,218)` = `#DADADA` light. Corner inset measured ~9–11 physical px, consistent with an 8 DIP radius (~12 px at 150% DPI). Light and dark screenshots reviewed for flyout connected/disconnected and toast connected/disconnected; no see-through border, no halo.
+
+**Radii inventory after fix**
+
+- `PopupCardStyle` (flyout + toast outer card): **8** (verified WPF-UI `PopupCornerRadius=8`).
+- `HoverWindow` / `ToastWindow`: no other explicit `CornerRadius`; all inner controls (buttons/pills/inputs) use WPF-UI defaults — verified `ControlCornerRadius = 4,4,4,4` and `OverlayCornerRadius = 4,4,4,4` in both themes.
+- `MainWindow` was audited but intentionally left untouched per the scope correction. Noted for a later dashboard-only polish item: status pill `CornerRadius=12` and inner battery/artwork/submenu surfaces at `8` exceed the nested-surface guideline; no changes made in this pass.
+
+**Files changed**
+
+- `App.xaml` (popup surface, opaque border, radius 8)
+- `HoverWindow.xaml`, `HoverWindow.xaml.cs` (zero margin, no shadow, window-Top slide/fade)
+- `ToastWindow.xaml`, `ToastWindow.xaml.cs` (zero margin, no shadow, window-Top slide/fade)
+- `UI/WindowPlacement.cs` (DWM border suppression for tool windows; placement math verified unchanged)
+- `.scratch/winmelody/issues/06-dashboard-and-flyout-ux-prototype.md`
+
+**Verification**
+
+- `dotnet build`: succeeded, 0 warnings, 0 errors.
+- `dotnet run --project tools\catalog-check\CatalogCheck.csproj`: `OK: 3743 catalog checks passed`.
+- Fake-`IPodManager` WPF harness run in Dark and forced Light: `UI CHECK OK`, **no binding errors**; showed flyout and toast over a magenta desktop backdrop, captured connected and disconnected states for both, verified flyout slide/close animation and placement gap, and verified border/background pixels above. Previously passing checks (063C14 sections, commands, accessibility names, `ShowDisconnectedHint`, long name fit) still pass.
+- Brief real `BudsTrayApp.exe` launch (5 s): responsive, `WinMelody` window alive, no startup errors.
+
+**Remaining review items**
+
+- Physical 063C14 review of live controls/battery/wear/disconnect and tray interactions remains for the user.
+- Real Windows light-mode desktop and mixed-DPI/multi-monitor/auto-hide-taskbar visual check remain; the harness forced Light theme and used a magenta backdrop.
+- Dashboard-only radius polish (status pill 12 / inner surfaces 8) and prior follow-ups (toast stacking/DND, hotkeys/game detection, Windows App SDK notifications, PerMonitorV2 manifest, touch remapping, dual-device v2, custom EQ, artwork fallback) remain open.

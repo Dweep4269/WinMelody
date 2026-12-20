@@ -15,6 +15,11 @@ public static class WindowPlacement
     private const int GwlExStyle = -20;
     private const int WsExToolWindow = 0x00000080;
     private const int WsExNoActivate = 0x08000000;
+    private const int DwmwaBorderColor = 34;
+    private const int DwmwaColorNone = unchecked((int)0xFFFFFFFE);
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
@@ -75,6 +80,7 @@ public static class WindowPlacement
         int style = GetWindowLong(hwnd, GwlExStyle);
         style |= WsExToolWindow | WsExNoActivate;
         SetWindowLong(hwnd, GwlExStyle, style);
+        RemoveDwmWindowBorder(hwnd);
     }
 
     /// <summary>Hides a top-level popup window from the taskbar / Alt+Tab.</summary>
@@ -85,5 +91,22 @@ public static class WindowPlacement
         int style = GetWindowLong(hwnd, GwlExStyle);
         style |= WsExToolWindow;
         SetWindowLong(hwnd, GwlExStyle, style);
+        RemoveDwmWindowBorder(hwnd);
+    }
+
+    /// <summary>
+    /// Suppresses the DWM-drawn window outline so the opaque 1px Fluent card border is the visible edge.
+    /// </summary>
+    private static void RemoveDwmWindowBorder(IntPtr hwnd)
+    {
+        int none = DwmwaColorNone;
+        try
+        {
+            DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref none, sizeof(int));
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[WindowPlacement] clearing DWM border failed: {ex.Message}");
+        }
     }
 }

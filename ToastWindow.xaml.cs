@@ -79,10 +79,14 @@ public partial class ToastWindow : Window
         toast.UpdateLayout();
         WindowPlacement.PlaceBottomRight(toast, 12);
 
+        double targetTop = toast.Top;
         var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
         toast.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = easeOut });
-        toast.SlideTransform.BeginAnimation(TranslateTransform.YProperty,
-            new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = easeOut });
+        // Slide the whole opaque window (no transparent margin needed, so nothing clips).
+        toast.BeginAnimation(TopProperty, new DoubleAnimation(targetTop + 8, targetTop, TimeSpan.FromMilliseconds(200))
+        {
+            EasingFunction = easeOut,
+        });
 
         await Task.Delay(3000);
 
@@ -90,8 +94,10 @@ public partial class ToastWindow : Window
         var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = easeIn };
         fadeOut.Completed += (s, e) => toast.Close();
         toast.BeginAnimation(OpacityProperty, fadeOut);
-        toast.SlideTransform.BeginAnimation(TranslateTransform.YProperty,
-            new DoubleAnimation(0, 8, TimeSpan.FromMilliseconds(180)) { EasingFunction = easeIn });
+        toast.BeginAnimation(TopProperty, new DoubleAnimation(targetTop, targetTop + 6, TimeSpan.FromMilliseconds(180))
+        {
+            EasingFunction = easeIn,
+        });
     }
 
     private static string FormatBattery(int value) => value >= 0 ? $"{value}%" : "—";

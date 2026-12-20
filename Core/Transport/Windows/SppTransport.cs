@@ -9,8 +9,9 @@ using BudsTrayApp.Core.Services;
 namespace BudsTrayApp.Core.Transport.Windows;
 
 /// <summary>
-/// Winsock RFCOMM fallback transport. Opens the corrected OPPO RFCOMM service UUID via SDP and
-/// falls back to raw RFCOMM channels 15/1. Uses the shared OPOv1 0xAA link codec.
+/// Winsock RFCOMM fallback transport. Tries the ordered OPPO RFCOMM service UUID candidates via
+/// SDP (official UUID first, previous UUID on failure) and then raw RFCOMM channels 15/1.
+/// Uses the shared OPOv1 0xAA link codec.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class SppTransport : IPodTransport, ISequencedPodTransport
@@ -157,18 +158,35 @@ public sealed class SppTransport : IPodTransport, ISequencedPodTransport
             DeviceName = string.IsNullOrEmpty(name) ? "Earbuds " + addr.ToString("X12") : name;
             Log.D("BT", $"Connect: target addr={addr:X12} name=\"{DeviceName}\"");
 
-            IntPtr sock = TryConnectRaw(addr, OppoProtocol.OppoSppUuid, 0);
-            if (sock == IntPtr.Zero) sock = TryConnectRaw(addr, Guid.Empty, 15);
-            if (sock == IntPtr.Zero) sock = TryConnectRaw(addr, Guid.Empty, 1);
+            IntPtr sock = IntPtr.Zero;
+            string connectedVia = "";
+            foreach (var candidateUuid in OpoLinkIdentifiers.RfcommServiceUuidCandidates)
+            {
+                sock = TryConnectRaw(addr, candidateUuid, 0);
+                if (sock == IntPtr.Zero) continue;
+                connectedVia = $"RFCOMM service UUID {candidateUuid.ToString("D").ToUpperInvariant()}";
+                break;
+            }
+            if (sock == IntPtr.Zero)
+            {
+                sock = TryConnectRaw(addr, Guid.Empty, 15);
+                if (sock != IntPtr.Zero) connectedVia = "raw RFCOMM channel 15";
+            }
+            if (sock == IntPtr.Zero)
+            {
+                sock = TryConnectRaw(addr, Guid.Empty, 1);
+                if (sock != IntPtr.Zero) connectedVia = "raw RFCOMM channel 1";
+            }
             if (sock == IntPtr.Zero)
             {
                 CloseSockets(invalidateAttempt: false);
                 LastError = generation == Volatile.Read(ref _connectGeneration)
-                    ? "Winsock RFCOMM fallback failed (tried UUID SDP, ch 15, ch 1)"
+                    ? "Winsock RFCOMM fallback failed (tried RFCOMM UUID candidates, ch 15, ch 1)"
                     : "Winsock RFCOMM connect cancelled";
                 Log.Result("BT", "Connect", false, LastError);
                 return false;
             }
+            Log.D("BT", $"Connect: RFCOMM link established via {connectedVia}");
 
             lock (_socketLock)
             {
@@ -191,7 +209,7 @@ public sealed class SppTransport : IPodTransport, ISequencedPodTransport
 
             IsConnected = true;
             LastError = null;
-            Log.Result("BT", "Connect", true, $"name=\"{DeviceName}\"");
+            Log.Result("BT", "Connect", true, connectedVia);
             return true;
         }
         catch (Exception ex)

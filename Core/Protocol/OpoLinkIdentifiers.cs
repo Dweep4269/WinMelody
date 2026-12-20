@@ -1,18 +1,50 @@
 using System;
+using System.Collections.Generic;
 using BudsTrayApp.Core.Models;
 
 namespace BudsTrayApp.Core.Protocol;
 
 /// <summary>
 /// Hardware identifiers for the two OPOv1 Bluetooth links and the shared link-layer constants.
-/// The RFCOMM service UUID is the one the official app opens for BR/EDR (SPP); the GATT service
+/// The RFCOMM service UUIDs are the ones the official app opens for BR/EDR (SPP); the GATT service
 /// UUID comes from the model catalog entry (falling back to the documented default), while the
 /// write and notify characteristics belong to that service.
 /// </summary>
 public static class OpoLinkIdentifiers
 {
     public const string RfcommServiceUuidText = "00001107-D102-11E1-9B23-00025B00A5A5";
+    public const string PreviousRfcommServiceUuidText = "0000079A-D102-11E1-9B23-00025B00A5A5";
+
     public static readonly Guid RfcommServiceUuid = new(RfcommServiceUuidText);
+    public static readonly Guid PreviousRfcommServiceUuid = new(PreviousRfcommServiceUuidText);
+
+    /// <summary>
+    /// Ordered RFCOMM/SPP service UUID candidates: the official UUID first, then the previous
+    /// UUID retained as a fallback until 00001107 is verified on hardware.
+    /// </summary>
+    public static readonly IReadOnlyList<Guid> RfcommServiceUuidCandidates =
+        Array.AsReadOnly(new[] { RfcommServiceUuid, PreviousRfcommServiceUuid });
+
+    /// <summary>
+    /// Match a Windows Bluetooth service registry key name against any candidate RFCOMM UUID,
+    /// accepting full dashed/compact forms and the leading-zero-trimmed short forms used there.
+    /// </summary>
+    public static bool MatchesRfcommServiceName(string? serviceName)
+    {
+        if (string.IsNullOrWhiteSpace(serviceName)) return false;
+        foreach (var candidate in RfcommServiceUuidCandidates)
+        {
+            string dashed = candidate.ToString("D");
+            string compact = candidate.ToString("N");
+            string prefix8 = compact[..8];
+            if (serviceName.Contains(dashed, StringComparison.OrdinalIgnoreCase) ||
+                serviceName.Contains(compact, StringComparison.OrdinalIgnoreCase) ||
+                serviceName.Contains(prefix8, StringComparison.OrdinalIgnoreCase) ||
+                serviceName.Contains(prefix8[1..], StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 
     public const string DefaultGattServiceUuidText = "0000079A-D102-11E1-9B23-00025B00A5A5";
     public static readonly Guid DefaultGattServiceUuid = new(DefaultGattServiceUuidText);

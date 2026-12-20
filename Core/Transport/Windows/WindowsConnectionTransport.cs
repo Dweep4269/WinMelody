@@ -10,7 +10,9 @@ namespace BudsTrayApp.Core.Transport.Windows;
 
 /// <summary>
 /// Windows connection coordinator: discovers connected/candidate earbuds, tries the RFCOMM,
-/// Winsock SPP and GATT backends in order, and keeps the first successful link active.
+/// Winsock SPP and GATT backends in order, and keeps the first successful link active. Both
+/// SPP backends try the ordered RFCOMM service UUID candidates themselves (official UUID first,
+/// previous UUID on connect failure), so the coordinator falls through in that order.
 /// </summary>
 [SupportedOSPlatform("windows10.0.19041.0")]
 public sealed class WindowsConnectionTransport : IPodTransport, ISequencedPodTransport
@@ -181,6 +183,7 @@ public sealed class WindowsConnectionTransport : IPodTransport, ISequencedPodTra
         var locator = new FixedDeviceLocator(addr, name);
         return
         [
+            // WinRT RFCOMM then Winsock RFCOMM/SPP; each tries OpoLinkIdentifiers.RfcommServiceUuidCandidates in order.
             () => new WindowsRfcommStreamTransport(addr),
             () => new SppTransport(locator),
             () => new WindowsGattTransport(addr, name),

@@ -15,9 +15,10 @@ using BudsTrayApp.Core.Protocol;
 namespace BudsTrayApp.Core.Transport.Windows;
 
 /// <summary>
-/// WinRT RFCOMM stream transport for the BR/EDR SPP link. Discovers the corrected OPPO RFCOMM
-/// service UUID, streams through the shared OPOv1 0xAA link codec, and exposes IPodTransport plus
-/// explicit sequence sends for the transaction layer.
+/// WinRT RFCOMM stream transport for the BR/EDR SPP link. Discovers the ordered OPPO RFCOMM
+/// service UUID candidates (official UUID first, previous UUID on connect failure), streams
+/// through the shared OPOv1 0xAA link codec, and exposes IPodTransport plus explicit sequence
+/// sends for the transaction layer.
 /// </summary>
 [SupportedOSPlatform("windows10.0.19041.0")]
 public sealed class WindowsRfcommStreamTransport : IPodTransport, ISequencedPodTransport
@@ -100,7 +101,7 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport, ISequencedPodT
                 StartReadLoopLocked();
             }
             LastError = null;
-            Log.Result("RFSOCK", "Connect", true, $"name=\"{DeviceName}\" elapsed {watch.ElapsedMilliseconds}ms");
+            Log.Result("RFSOCK", "Connect", true, $"elapsed {watch.ElapsedMilliseconds}ms");
             return true;
         }
         catch (OperationCanceledException)
@@ -129,71 +130,91 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport, ISequencedPodT
     private async Task<bool> ConnectAsyncCore(CancellationToken cancellationToken)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        RfcommDeviceService? service = null;
-        StreamSocket? socket = null;
-        DataWriter? writer = null;
-        DataReader? reader = null;
-        try
+        foreach (var serviceUuid in OpoLinkIdentifiers.RfcommServiceUuidCandidates)
         {
-            service = await RfcommServiceFinder.FindServiceAsync(_targetAddress, cancellationToken);
-            Log.D("RFSOCK", $"Connect: SDP lookup took {watch.ElapsedMilliseconds}ms target={_targetAddress:X12}");
-            if (service?.Device == null || service.Device.BluetoothAddress != _targetAddress)
-            {
-                LastError = service == null
-                    ? $"Target {_targetAddress:X12} OPPO SPP RFCOMM service not found"
-                    : $"RFCOMM service address mismatch: target={_targetAddress:X12} actual={service.Device.BluetoothAddress:X12}";
-                return false;
-            }
-
-            var dev = service.Device;
-            string deviceName = dev.Name ?? "OPPO Earbuds";
-            Log.D("RFSOCK", $"Connect: matched service name=\"{deviceName}\" host={service.ConnectionHostName} svc={service.ConnectionServiceName}");
-
-            socket = new StreamSocket();
-            lock (_lifecycleLock)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                _connectingSocket = socket;
-            }
-            await socket.ConnectAsync(service.ConnectionHostName, service.ConnectionServiceName).AsTask(cancellationToken);
-            writer = new DataWriter(socket.OutputStream);
-            reader = new DataReader(socket.InputStream) { InputStreamOptions = InputStreamOptions.Partial };
-
             cancellationToken.ThrowIfCancellationRequested();
-            lock (_lifecycleLock)
+            string uuidText = serviceUuid.ToString("D").ToUpperInvariant();
+            RfcommDeviceService? service = null;
+            StreamSocket? socket = null;
+            DataWriter? writer = null;
+            DataReader? reader = null;
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                _service = service;
-                _socket = socket;
-                _writer = writer;
-                _reader = reader;
-                if (ReferenceEquals(_connectingSocket, socket)) _connectingSocket = null;
-                DeviceName = deviceName;
-                service = null;
-                socket = null;
-                writer = null;
-                reader = null;
-                lock (_codecLock)
+                service = await RfcommServiceFinder.FindServiceAsync(_targetAddress, serviceUuid, cancellationToken);
+                Log.D("RFSOCK", $"Connect: SDP lookup for UUID {uuidText} took {watch.ElapsedMilliseconds}ms");
+                if (service?.Device == null || service.Device.BluetoothAddress != _targetAddress)
                 {
-                    _codec.Reset();
-                    _receiveBuffer.Clear();
+                    LastError = service == null
+                        ? $"OPPO SPP RFCOMM service not found for UUID {uuidText}"
+                        : $"RFCOMM service address mismatch for UUID {uuidText}";
+                    Log.D("RFSOCK", $"Connect: RFCOMM service UUID {uuidText} unavailable, trying next candidate");
+                    continue;
                 }
-                while (_receivedFrames.TryDequeue(out _)) { }
+
+                var dev = service.Device;
+                string deviceName = dev.Name ?? "OPPO Earbuds";
+                Log.D("RFSOCK", $"Connect: matched RFCOMM service UUID {uuidText}");
+
+                socket = new StreamSocket();
+                lock (_lifecycleLock)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    _connectingSocket = socket;
+                }
+                await socket.ConnectAsync(service.ConnectionHostName, service.ConnectionServiceName).AsTask(cancellationToken);
+                writer = new DataWriter(socket.OutputStream);
+                reader = new DataReader(socket.InputStream) { InputStreamOptions = InputStreamOptions.Partial };
+
+                cancellationToken.ThrowIfCancellationRequested();
+                lock (_lifecycleLock)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    _service = service;
+                    _socket = socket;
+                    _writer = writer;
+                    _reader = reader;
+                    if (ReferenceEquals(_connectingSocket, socket)) _connectingSocket = null;
+                    DeviceName = deviceName;
+                    service = null;
+                    socket = null;
+                    writer = null;
+                    reader = null;
+                    lock (_codecLock)
+                    {
+                        _codec.Reset();
+                        _receiveBuffer.Clear();
+                    }
+                    while (_receivedFrames.TryDequeue(out _)) { }
+                }
+                Log.D("RFSOCK", $"Connect: connected via RFCOMM service UUID {uuidText}");
+                Log.D("RFSOCK", $"Connect: StreamSocket ready ({watch.ElapsedMilliseconds}ms)");
+                return true;
             }
-            Log.D("RFSOCK", $"Connect: StreamSocket ready ({watch.ElapsedMilliseconds}ms)");
-            return true;
-        }
-        finally
-        {
-            try { if (writer != null) { writer.DetachStream(); writer.Dispose(); } } catch { }
-            try { if (reader != null) { reader.DetachStream(); reader.Dispose(); } } catch { }
-            try { socket?.Dispose(); } catch { }
-            lock (_lifecycleLock)
+            catch (OperationCanceledException) { throw; }
+            catch (ObjectDisposedException) when (cancellationToken.IsCancellationRequested)
             {
-                if (ReferenceEquals(_connectingSocket, socket)) _connectingSocket = null;
+                throw new OperationCanceledException(cancellationToken);
             }
-            try { service?.Dispose(); } catch { }
+            catch (Exception ex)
+            {
+                LastError = $"{Log.DescribeException(ex)} (RFCOMM service UUID {uuidText})";
+                Log.D("RFSOCK", $"Connect: RFCOMM service UUID {uuidText} failed ({Log.DescribeException(ex)}), trying next candidate");
+            }
+            finally
+            {
+                try { if (writer != null) { writer.DetachStream(); writer.Dispose(); } } catch { }
+                try { if (reader != null) { reader.DetachStream(); reader.Dispose(); } } catch { }
+                try { socket?.Dispose(); } catch { }
+                lock (_lifecycleLock)
+                {
+                    if (ReferenceEquals(_connectingSocket, socket)) _connectingSocket = null;
+                }
+                try { service?.Dispose(); } catch { }
+            }
         }
+
+        LastError ??= $"RFCOMM connect failed across {OpoLinkIdentifiers.RfcommServiceUuidCandidates.Count} service UUID candidates";
+        return false;
     }
 
     private void CancelConnectingSocket()
@@ -397,30 +418,32 @@ internal static class RfcommServiceFinder
 {
     public static async Task<RfcommDeviceService?> FindServiceAsync(
         ulong targetAddr,
+        Guid serviceUuid,
         CancellationToken cancellationToken)
     {
-        var service = await FindByServiceUuidAsync(targetAddr, cancellationToken);
+        var service = await FindByServiceUuidAsync(targetAddr, serviceUuid, cancellationToken);
         if (service != null)
         {
             Log.D("BT", "RfcommFinder: hit via service UUID enumeration");
             return service;
         }
 
-        service = await FindByPairedDeviceAsync(targetAddr, cancellationToken);
+        service = await FindByPairedDeviceAsync(targetAddr, serviceUuid, cancellationToken);
         if (service != null) Log.D("BT", "RfcommFinder: hit via paired device");
         return service;
     }
 
     private static async Task<RfcommDeviceService?> FindByServiceUuidAsync(
         ulong targetAddr,
+        Guid serviceUuid,
         CancellationToken cancellationToken)
     {
         try
         {
-            var serviceId = RfcommServiceId.FromUuid(OpoLinkIdentifiers.RfcommServiceUuid);
+            var serviceId = RfcommServiceId.FromUuid(serviceUuid);
             string selector = RfcommDeviceService.GetDeviceSelector(serviceId);
             var devices = await DeviceInformation.FindAllAsync(selector).AsTask(cancellationToken);
-            Log.D("BT", $"RfcommFinder: service UUID enumerated {devices.Count} candidates target={targetAddr:X12}");
+            Log.D("BT", "RfcommFinder: service UUID enumeration found " + devices.Count + " candidates");
 
             foreach (var info in devices)
             {
@@ -428,8 +451,8 @@ internal static class RfcommServiceFinder
                 var service = await TryOpenAsync(info.Id, cancellationToken);
                 if (service?.Device != null && service.Device.BluetoothAddress == targetAddr)
                 {
-                    Log.D("BT", $"RfcommFinder: target address matched name=\"{info.Name}\"");
-                    return await ResolveFreshAsync(service, cancellationToken);
+                    Log.D("BT", "RfcommFinder: target matched");
+                    return await ResolveFreshAsync(service, serviceUuid, cancellationToken);
                 }
                 service?.Dispose();
             }
@@ -445,13 +468,14 @@ internal static class RfcommServiceFinder
 
     private static async Task<RfcommDeviceService?> FindByPairedDeviceAsync(
         ulong targetAddr,
+        Guid serviceUuid,
         CancellationToken cancellationToken)
     {
         try
         {
             string selector = BluetoothDevice.GetDeviceSelectorFromPairingState(true);
             var devices = await DeviceInformation.FindAllAsync(selector).AsTask(cancellationToken);
-            var serviceId = RfcommServiceId.FromUuid(OpoLinkIdentifiers.RfcommServiceUuid);
+            var serviceId = RfcommServiceId.FromUuid(serviceUuid);
 
             foreach (var info in devices)
             {
@@ -475,6 +499,7 @@ internal static class RfcommServiceFinder
 
     private static async Task<RfcommDeviceService?> ResolveFreshAsync(
         RfcommDeviceService cached,
+        Guid serviceUuid,
         CancellationToken cancellationToken)
     {
         try
@@ -482,13 +507,13 @@ internal static class RfcommServiceFinder
             var device = cached.Device;
             if (device == null) return cached;
 
-            var serviceId = RfcommServiceId.FromUuid(OpoLinkIdentifiers.RfcommServiceUuid);
+            var serviceId = RfcommServiceId.FromUuid(serviceUuid);
             var fresh = await device.GetRfcommServicesForIdAsync(serviceId, BluetoothCacheMode.Uncached)
                 .AsTask(cancellationToken);
             if (fresh.Services.Count > 0)
             {
                 var service = fresh.Services[0];
-                Log.D("BT", $"RfcommFinder: uncached SDP svc={service.ConnectionServiceName}");
+                Log.D("BT", "RfcommFinder: uncached SDP lookup succeeded");
                 return service;
             }
         }
@@ -516,7 +541,7 @@ internal static class RfcommServiceFinder
         }
         catch (Exception ex)
         {
-            Log.Ex("BT", $"RfcommFinder.TryOpenAsync id={deviceId}", ex);
+            Log.Ex("BT", "RfcommFinder.TryOpenAsync", ex);
             return null;
         }
     }

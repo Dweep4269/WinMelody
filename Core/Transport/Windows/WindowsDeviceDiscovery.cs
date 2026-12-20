@@ -6,6 +6,7 @@ using Microsoft.Win32;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Enumeration;
 using BudsTrayApp.Core.Models;
+using BudsTrayApp.Core.Protocol;
 
 namespace BudsTrayApp.Core.Transport.Windows;
 
@@ -133,8 +134,7 @@ internal static class WindowsDeviceDiscovery
                 $@"SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters\Services\{subKeyName}");
             if (key == null) return false;
             foreach (var serviceName in key.GetSubKeyNames())
-                if (serviceName.Contains("0000079A", StringComparison.OrdinalIgnoreCase) ||
-                    serviceName.Contains("000079A", StringComparison.OrdinalIgnoreCase))
+                if (OpoLinkIdentifiers.MatchesRfcommServiceName(serviceName))
                     return true;
         }
         catch (Exception ex) { Log.Ex("BT", $"HasOppoSppService({subKeyName})", ex); }

@@ -124,6 +124,9 @@ internal static partial class Program
         Eq(OpoLinkIdentifiers.RfcommServiceUuidText, "00001107-D102-11E1-9B23-00025B00A5A5", "RFCOMM service UUID value");
         Eq(OpoLinkIdentifiers.RfcommServiceUuid, Guid.Parse("00001107-D102-11E1-9B23-00025B00A5A5"), "RFCOMM service UUID parsed");
         Eq(OppoProtocol.OppoSppUuid, OpoLinkIdentifiers.RfcommServiceUuid, "OppoProtocol SPP UUID uses RFCOMM identifier");
+        Eq(string.Join(",", OpoLinkIdentifiers.RfcommServiceUuidCandidates.Select(u => u.ToString("D").ToUpperInvariant())),
+            "00001107-D102-11E1-9B23-00025B00A5A5,0000079A-D102-11E1-9B23-00025B00A5A5",
+            "RFCOMM SPP candidate UUID order (official 00001107 then previous 0000079A)");
 
         Eq(OpoLinkIdentifiers.DefaultGattServiceUuidText, "0000079A-D102-11E1-9B23-00025B00A5A5", "default GATT service UUID");
         Eq(OpoLinkIdentifiers.GattWriteCharacteristicUuidText, "0100079A-D102-11E1-9B23-00025B00A5A5", "GATT write characteristic UUID");
@@ -161,14 +164,18 @@ internal static partial class Program
             "GATT transport has no legacy 0000079B/0000079C UUIDs");
         Check(gattSource.Contains("OpoLinkCodec", StringComparison.Ordinal),
             "GATT transport shares OPOv1 link codec");
-        Check(rfcommSource.Contains("OpoLinkIdentifiers.RfcommServiceUuid", StringComparison.Ordinal),
-            "RFCOMM finder uses corrected service UUID");
+        Check(rfcommSource.Contains("OpoLinkIdentifiers.RfcommServiceUuidCandidates", StringComparison.Ordinal)
+              && sppSource.Contains("OpoLinkIdentifiers.RfcommServiceUuidCandidates", StringComparison.Ordinal),
+            "SPP transports use ordered RFCOMM service UUID candidates");
         Check(rfcommSource.Contains("OpoLinkCodec", StringComparison.Ordinal)
               && sppSource.Contains("OpoLinkCodec", StringComparison.Ordinal),
             "SPP transports share OPOv1 link codec");
         Check(!rfcommSource.Contains("0000079A", StringComparison.Ordinal)
-              && !sppSource.Contains("0000079A", StringComparison.Ordinal),
-            "SPP transports no longer open the GATT service UUID");
+              && !sppSource.Contains("0000079A", StringComparison.Ordinal)
+              && OpoLinkIdentifiers.MatchesRfcommServiceName("00001107-D102-11E1-9B23-00025B00A5A5")
+              && OpoLinkIdentifiers.MatchesRfcommServiceName("0000079A-D102-11E1-9B23-00025B00A5A5")
+              && OpoLinkIdentifiers.MatchesRfcommServiceName("000079A"),
+            "SPP transports keep candidate UUIDs central and discovery accepts both");
         Check(!File.Exists(Path.Combine(repoRoot, "Core", "Protocol", "SppFrameCodec.cs")),
             "SppFrameCodec retired");
         Check(!File.Exists(Path.Combine(repoRoot, "Core", "Protocol", "GattFrameCodec.cs")),

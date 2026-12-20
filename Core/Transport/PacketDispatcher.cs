@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using BudsTrayApp.Core.Protocol;
 
@@ -18,26 +17,35 @@ public enum CmdStatus
 }
 
 /// <summary>
-/// Packet dispatcher with request-response pairing, sequence tracking, retries, and timeout management.
+/// Transaction layer above an IPodTransport. Tracked requests are queued FIFO, sent one at a
+/// time with a per-address TLV sequence byte, and matched to responses by
+/// (seq &lt;&lt; 16) | (cmd &amp; 0x7FFF). Retries reuse the sequence; exhausting retries
+/// synthesises a timeout response carrying status 0x06. Disconnect and close fail every pending
+/// request exactly once and leave the queue empty for the next connection.
 /// </summary>
 public sealed class PacketDispatcher : IPodTransport
 {
     private const int DefaultTimeoutMs = 10000;
-    private const int SweepIntervalMs = 500;
+    private const int SweepIntervalMs = 25;
 
     private sealed class Pending
     {
-        public ushort Cmd;
+        public ushort RequestCmd;
+        public ushort BaseCmd;
         public byte[] Payload = Array.Empty<byte>();
         public Action<CmdStatus, PodFrame?>? OnResult;
-        public long DeadlineTicks;
         public int RetriesLeft;
         public int TimeoutMs;
+        public long DeadlineTicks;
+        public byte Seq;
+        public bool Completed;
     }
 
     private readonly IPodTransport _inner;
-    private readonly object _lock = new();
-    private readonly Dictionary<ushort, Queue<Pending>> _pending = new();
+    private readonly object _gate = new();
+    private readonly Queue<Pending> _queue = new();
+    private Pending? _inFlight;
+    private byte _nextSeq;
     private System.Threading.Timer? _sweeper;
     private bool _disposed;
 
@@ -56,18 +64,55 @@ public sealed class PacketDispatcher : IPodTransport
 
     public bool Connect()
     {
-        var ok = _inner.Connect();
-        if (ok) EnsureSweeper();
-        return ok;
+        // A new connection starts from a clean pending state.
+        FailAllPending(CmdStatus.Failed);
+        bool connected;
+        try
+        {
+            connected = _inner.Connect();
+        }
+        catch (Exception ex)
+        {
+            Log.Ex("DISPATCH", "Connect", ex);
+            return false;
+        }
+
+        if (connected)
+        {
+            lock (_gate)
+            {
+                if (!_disposed) EnsureSweeperLocked();
+            }
+        }
+        return connected;
     }
 
-    public void Send(ushort cmd, byte[] payload) => _inner.Send(cmd, payload);
+    public void Send(ushort cmd, byte[] payload)
+    {
+        byte seq;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            seq = AllocateSeqLocked();
+        }
+
+        try
+        {
+            SendWire(cmd, payload ?? Array.Empty<byte>(), seq);
+        }
+        catch (Exception ex)
+        {
+            Log.Ex("DISPATCH", $"Untracked send cmd=0x{cmd:X4}", ex);
+        }
+    }
+
     public void Poll(int timeoutMs) => _inner.Poll(timeoutMs);
 
     public void Close()
     {
         FailAllPending(CmdStatus.Failed);
-        _inner.Close();
+        try { _inner.Close(); }
+        catch (Exception ex) { Log.Ex("DISPATCH", "Close", ex); }
     }
 
     public void SendTracked(ushort cmd, byte[] payload, Action<CmdStatus, PodFrame?>? onResult = null,
@@ -85,92 +130,142 @@ public sealed class PacketDispatcher : IPodTransport
     private void SendTrackedCore(ushort cmd, byte[] payload, Action<CmdStatus, PodFrame?>? onResult,
                                  int retries, int timeoutMs, bool replacePending)
     {
-        var baseCmd = (ushort)(cmd & 0x7FFF);
-        bool sendNow;
-        List<Pending>? discarded = null;
+        int effectiveTimeout = timeoutMs > 0 ? timeoutMs : DefaultTimeoutMs;
+        int effectiveRetries = Math.Max(0, retries);
         var pending = new Pending
         {
-            Cmd = baseCmd,
+            RequestCmd = cmd,
+            BaseCmd = (ushort)(cmd & 0x7FFF),
             Payload = payload ?? Array.Empty<byte>(),
             OnResult = onResult,
-            RetriesLeft = retries,
-            TimeoutMs = timeoutMs,
+            RetriesLeft = effectiveRetries,
+            TimeoutMs = effectiveTimeout,
         };
-        lock (_lock)
+
+        bool disposed;
+        List<Pending>? canceled = null;
+        lock (_gate)
         {
-            if (!_pending.TryGetValue(baseCmd, out var queue))
+            disposed = _disposed;
+            if (!disposed)
             {
-                queue = new Queue<Pending>();
-                _pending[baseCmd] = queue;
+                if (replacePending && _queue.Count > 0)
+                {
+                    var kept = new Queue<Pending>(_queue.Count);
+                    while (_queue.Count > 0)
+                    {
+                        var queued = _queue.Dequeue();
+                        if (queued.BaseCmd == pending.BaseCmd && !queued.Completed)
+                        {
+                            queued.Completed = true;
+                            (canceled ??= new List<Pending>()).Add(queued);
+                        }
+                        else
+                        {
+                            kept.Enqueue(queued);
+                        }
+                    }
+                    while (kept.Count > 0) _queue.Enqueue(kept.Dequeue());
+                }
+
+                _queue.Enqueue(pending);
+                EnsureSweeperLocked();
             }
-            if (replacePending && queue.Count > 1)
-            {
-                discarded = queue.Skip(1).ToList();
-                queue = new Queue<Pending>(new[] { queue.Peek() });
-                _pending[baseCmd] = queue;
-            }
-            sendNow = queue.Count == 0;
-            queue.Enqueue(pending);
-            if (sendNow)
-                pending.DeadlineTicks = Environment.TickCount64 + timeoutMs;
         }
-        if (discarded != null)
+
+        if (canceled != null)
         {
-            foreach (var old in discarded)
+            foreach (var old in canceled)
+                InvokeCallback(old, CmdStatus.Canceled, null);
+        }
+
+        if (disposed)
+        {
+            InvokeCallback(pending, CmdStatus.Failed, null);
+            return;
+        }
+
+        Pump();
+    }
+
+    private void Pump()
+    {
+        while (true)
+        {
+            Pending? next;
+            lock (_gate)
             {
-                try { old.OnResult?.Invoke(CmdStatus.Canceled, null); }
-                catch (Exception ex) { Log.Ex("DISPATCH", "Discarded pending command callback", ex); }
+                if (_disposed || _inFlight != null || _queue.Count == 0) return;
+                next = _queue.Dequeue();
+                next.Seq = AllocateSeqLocked();
+                next.DeadlineTicks = Environment.TickCount64 + next.TimeoutMs;
+                next.Completed = false;
+                _inFlight = next;
+                EnsureSweeperLocked();
+            }
+
+            try
+            {
+                SendWire(next.RequestCmd, next.Payload, next.Seq);
+            }
+            catch (Exception ex)
+            {
+                Log.Ex("DISPATCH", $"Send queued cmd=0x{next.RequestCmd:X4} seq={next.Seq}", ex);
             }
         }
-        EnsureSweeper();
-        if (sendNow) _inner.Send(cmd, payload ?? Array.Empty<byte>());
+    }
+
+    private void SendWire(ushort cmd, byte[] payload, byte seq)
+    {
+        if (_inner is ISequencedPodTransport sequenced)
+            sequenced.SendWithSequence(cmd, payload, seq);
+        else
+            _inner.Send(cmd, payload);
     }
 
     private void OnInnerFrame(PodFrame frame)
     {
-        if ((frame.Cmd & 0x8000) != 0)
+        try
         {
-            var baseCmd = (ushort)(frame.Cmd & 0x7FFF);
-            Pending? p = null;
-            Pending? next = null;
-            lock (_lock)
+            Pending? completed = null;
+            lock (_gate)
             {
-                if (_pending.TryGetValue(baseCmd, out var queue) && queue.Count > 0)
+                if (_inFlight != null
+                    && !_inFlight.Completed
+                    && frame.IsResponse
+                    && frame.Seq == _inFlight.Seq
+                    && frame.BaseCmd == _inFlight.BaseCmd)
                 {
-                    p = queue.Dequeue();
-                    if (queue.Count == 0)
-                        _pending.Remove(baseCmd);
-                    else
-                    {
-                        next = queue.Peek();
-                        next.DeadlineTicks = Environment.TickCount64 + next.TimeoutMs;
-                    }
+                    completed = _inFlight;
+                    completed.Completed = true;
+                    _inFlight = null;
                 }
             }
-            if (p != null)
+
+            if (completed != null)
             {
-                var status = (frame.Payload != null && frame.Payload.Length > 0)
-                    ? (CmdStatus)frame.Payload[0] : CmdStatus.Success;
-                try { p.OnResult?.Invoke(status == 0 ? CmdStatus.Success : status, frame); }
-                catch (Exception ex) { Log.Ex("DISPATCH", "OnResult", ex); }
-            }
-            if (next != null)
-            {
-                Log.D("DISPATCH", $"Sending next queued command cmd=0x{next.Cmd:X4}");
-                try { _inner.Send(next.Cmd, next.Payload); }
-                catch (Exception ex) { Log.Ex("DISPATCH", "Send queued next", ex); }
+                CmdStatus status = frame.Payload.Length > 0
+                    ? (CmdStatus)frame.Payload[0]
+                    : CmdStatus.Success;
+                InvokeCallback(completed, status, frame);
+                Pump();
             }
         }
-        FrameReceived?.Invoke(frame);
+        catch (Exception ex)
+        {
+            Log.Ex("DISPATCH", "OnInnerFrame pending handling", ex);
+        }
+
+        RaiseFrameReceived(frame);
     }
 
     private void OnInnerDisconnected()
     {
         FailAllPending(CmdStatus.Failed);
-        Disconnected?.Invoke();
+        RaiseDisconnected();
     }
 
-    private void EnsureSweeper()
+    private void EnsureSweeperLocked()
     {
         if (_sweeper != null || _disposed) return;
         _sweeper = new System.Threading.Timer(_ => Sweep(), null, SweepIntervalMs, SweepIntervalMs);
@@ -178,86 +273,175 @@ public sealed class PacketDispatcher : IPodTransport
 
     private void Sweep()
     {
-        var now = Environment.TickCount64;
-        List<Pending>? retries = null;
-        List<Pending>? timeouts = null;
-
-        lock (_lock)
+        try
         {
-            if (_pending.Count == 0) return;
-            foreach (var kv in new List<KeyValuePair<ushort, Queue<Pending>>>(_pending))
+            Pending? retry = null;
+            Pending? timedOut = null;
+
+            lock (_gate)
             {
-                var queue = kv.Value;
-                if (queue.Count == 0) continue;
-                var p = queue.Peek();
-                if (now < p.DeadlineTicks) continue;
-                if (p.RetriesLeft > 0)
+                if (_disposed) return;
+                var current = _inFlight;
+                if (current == null || current.Completed) return;
+
+                long now = Environment.TickCount64;
+                if (now < current.DeadlineTicks) return;
+
+                if (current.RetriesLeft > 0)
                 {
-                    p.RetriesLeft--;
-                    p.DeadlineTicks = now + p.TimeoutMs;
-                    (retries ??= new()).Add(p);
+                    current.RetriesLeft--;
+                    current.DeadlineTicks = now + current.TimeoutMs;
+                    retry = current;
                 }
                 else
                 {
-                    queue.Dequeue();
-                    (timeouts ??= new()).Add(p);
-                    if (queue.Count == 0)
-                        _pending.Remove(kv.Key);
-                    else
-                    {
-                        var next = queue.Peek();
-                        next.DeadlineTicks = now + next.TimeoutMs;
-                        (retries ??= new()).Add(next);
-                    }
+                    current.Completed = true;
+                    _inFlight = null;
+                    timedOut = current;
                 }
             }
-        }
 
-        if (retries != null)
-        {
-            foreach (var p in retries)
+            if (retry != null)
             {
-                Log.D("DISPATCH", $"Resending command cmd=0x{p.Cmd:X4} (retries left: {p.RetriesLeft})");
-                try { _inner.Send(p.Cmd, p.Payload); } catch (Exception ex) { Log.Ex("DISPATCH", "Resend", ex); }
+                Log.D("DISPATCH", $"Retrying cmd=0x{retry.RequestCmd:X4} seq={retry.Seq} (remaining retries: {retry.RetriesLeft})");
+                try
+                {
+                    SendWire(retry.RequestCmd, retry.Payload, retry.Seq);
+                }
+                catch (Exception ex)
+                {
+                    Log.Ex("DISPATCH", "Retry send", ex);
+                }
+                return;
+            }
+
+            if (timedOut != null)
+            {
+                Log.D("DISPATCH", $"Command timeout cmd=0x{timedOut.RequestCmd:X4} seq={timedOut.Seq} status=0x{(byte)CmdStatus.Timeout:X2}");
+                var synthetic = new PodFrame(
+                    (ushort)(timedOut.BaseCmd | 0x8000),
+                    new byte[] { (byte)CmdStatus.Timeout },
+                    timedOut.Seq);
+                InvokeCallback(timedOut, CmdStatus.Timeout, synthetic);
+                Pump();
             }
         }
-
-        if (timeouts != null)
+        catch (Exception ex)
         {
-            foreach (var p in timeouts)
-            {
-                Log.D("DISPATCH", $"Command timeout cmd=0x{p.Cmd:X4} status=0x6");
-                try { p.OnResult?.Invoke(CmdStatus.Timeout, null); }
-                catch (Exception ex) { Log.Ex("DISPATCH", "Timeout callback", ex); }
-            }
+            Log.Ex("DISPATCH", "Sweep", ex);
         }
+    }
+
+    private List<Pending> DrainPendingLocked()
+    {
+        var drained = new List<Pending>();
+        if (_inFlight != null)
+        {
+            if (!_inFlight.Completed)
+            {
+                _inFlight.Completed = true;
+                drained.Add(_inFlight);
+            }
+            _inFlight = null;
+        }
+
+        while (_queue.Count > 0)
+        {
+            var queued = _queue.Dequeue();
+            if (queued.Completed) continue;
+            queued.Completed = true;
+            drained.Add(queued);
+        }
+        return drained;
     }
 
     private void FailAllPending(CmdStatus status)
     {
         List<Pending> all;
-        lock (_lock)
+        lock (_gate)
         {
-            if (_pending.Count == 0) return;
-            all = _pending.Values.SelectMany(queue => queue).ToList();
-            _pending.Clear();
+            all = DrainPendingLocked();
         }
-        foreach (var p in all)
+
+        foreach (var pending in all)
+            InvokeCallback(pending, status, null);
+    }
+
+    private byte AllocateSeqLocked()
+    {
+        byte seq = _nextSeq;
+        _nextSeq = unchecked((byte)(_nextSeq + 1));
+        return seq;
+    }
+
+    private static void InvokeCallback(Pending pending, CmdStatus status, PodFrame? frame)
+    {
+        var callback = pending.OnResult;
+        if (callback == null) return;
+        try
         {
-            try { p.OnResult?.Invoke(status, null); }
-            catch (Exception ex) { Log.Ex("DISPATCH", "Fail callback", ex); }
+            callback(status, frame);
+        }
+        catch (Exception ex)
+        {
+            Log.Ex("DISPATCH", "OnResult callback", ex);
+        }
+    }
+
+    private void RaiseFrameReceived(PodFrame frame)
+    {
+        var handlers = FrameReceived;
+        if (handlers == null) return;
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                ((Action<PodFrame>)handler)(frame);
+            }
+            catch (Exception ex)
+            {
+                Log.Ex("DISPATCH", "FrameReceived handler", ex);
+            }
+        }
+    }
+
+    private void RaiseDisconnected()
+    {
+        var handlers = Disconnected;
+        if (handlers == null) return;
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                ((Action)handler)();
+            }
+            catch (Exception ex)
+            {
+                Log.Ex("DISPATCH", "Disconnected handler", ex);
+            }
         }
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        try { _sweeper?.Dispose(); } catch { }
-        _sweeper = null;
-        FailAllPending(CmdStatus.Failed);
+        System.Threading.Timer? timer;
+        List<Pending> drained;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            timer = _sweeper;
+            _sweeper = null;
+            drained = DrainPendingLocked();
+        }
+
+        try { timer?.Dispose(); } catch { }
+        foreach (var pending in drained)
+            InvokeCallback(pending, CmdStatus.Failed, null);
+
         _inner.FrameReceived -= OnInnerFrame;
         _inner.Disconnected -= OnInnerDisconnected;
-        _inner.Dispose();
+        try { _inner.Dispose(); }
+        catch (Exception ex) { Log.Ex("DISPATCH", "Inner dispose", ex); }
     }
 }

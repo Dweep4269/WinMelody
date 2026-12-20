@@ -3,7 +3,8 @@ using System.Collections.Generic;
 namespace BudsTrayApp.Core.Protocol;
 
 /// <summary>
-/// Frame codec: converts between command layer (cmd + payload) and wire frame bytes.
+/// Wire codec seam: converts command traffic into link frames and parses a receive stream back
+/// into command frames. Implemented by the shared OPOv1 link codec used by SPP and GATT.
 /// </summary>
 public interface IFrameCodec
 {

@@ -12,26 +12,30 @@ using BudsTrayApp.Core.Protocol;
 
 namespace BudsTrayApp.Core.Transport.Windows;
 
+/// <summary>
+/// BLE GATT transport. Uses the model catalog's GATT service UUID (falling back to the documented
+/// default), the shared write/notify characteristics and the OPOv1 0xAA link codec used by SPP.
+/// Writes use write-without-response.
+/// </summary>
 [SupportedOSPlatform("windows10.0.19041.0")]
-public sealed class WindowsGattTransport : IPodTransport
+public sealed class WindowsGattTransport : IPodTransport, ISequencedPodTransport
 {
-    private static readonly Guid ServiceUuid = new("0000079A-D102-11E1-9B23-00025B00A5A5");
-    private static readonly Guid TxCharUuid  = new("0000079B-D102-11E1-9B23-00025B00A5A5");
-    private static readonly Guid RxCharUuid  = new("0000079C-D102-11E1-9B23-00025B00A5A5");
-
     private const int ConnectTimeoutMs = 8000;
+    private const int WriteTimeoutMs = 3000;
 
     private readonly ulong _targetAddress;
     private readonly string _targetName;
-    private readonly IFrameCodec _codec = new GattFrameCodec();
-    private readonly List<byte> _framer = new();
-    private readonly ConcurrentQueue<PodFrame> _rxQueue = new();
-    private readonly object _lock = new();
+    private readonly Guid _serviceUuid;
+    private readonly OpoLinkCodec _codec = new(OpoLinkCodec.GattDefaultFrameSize);
+    private readonly List<byte> _receiveBuffer = new();
+    private readonly object _codecLock = new();
+    private readonly ConcurrentQueue<PodFrame> _receivedFrames = new();
+    private readonly object _lifecycleLock = new();
 
     private BluetoothLEDevice? _device;
     private GattDeviceService? _service;
-    private GattCharacteristic? _txChar;
-    private GattCharacteristic? _rxChar;
+    private GattCharacteristic? _writeCharacteristic;
+    private GattCharacteristic? _notifyCharacteristic;
     private CancellationTokenSource? _connectCts;
     private bool _disposed;
 
@@ -39,8 +43,11 @@ public sealed class WindowsGattTransport : IPodTransport
     {
         if (targetAddress == 0) throw new ArgumentOutOfRangeException(nameof(targetAddress));
         _targetAddress = targetAddress;
-        _targetName = targetName;
+        _targetName = targetName ?? "";
+        _serviceUuid = OpoLinkIdentifiers.ResolveGattServiceUuid(_targetName);
     }
+
+    internal Guid ServiceUuid => _serviceUuid;
 
     public string? DeviceName { get; private set; }
     public string? LastError { get; private set; }
@@ -52,25 +59,26 @@ public sealed class WindowsGattTransport : IPodTransport
     public bool Connect()
     {
         CancellationTokenSource cts;
-        lock (_lock)
+        lock (_lifecycleLock)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(WindowsGattTransport));
             _connectCts?.Cancel();
             _connectCts?.Dispose();
             _connectCts = cts = new CancellationTokenSource(ConnectTimeoutMs);
         }
+
         try
         {
-            Log.D("GATT", $"Connect: Start target={_targetAddress:X12}");
+            Log.D("GATT", $"Connect: start target={_targetAddress:X12} service={_serviceUuid:D}");
             if (!ConnectAsyncCore(cts.Token).GetAwaiter().GetResult())
             {
                 Cleanup();
-                if (string.IsNullOrEmpty(LastError)) LastError = "Target GATT connection failed";
+                LastError ??= "Target GATT connection failed";
                 Log.Result("GATT", "Connect", false, LastError);
                 return false;
             }
 
-            lock (_lock)
+            lock (_lifecycleLock)
             {
                 if (!ReferenceEquals(_connectCts, cts) || cts.IsCancellationRequested)
                 {
@@ -80,6 +88,7 @@ public sealed class WindowsGattTransport : IPodTransport
                 }
                 IsConnected = true;
             }
+
             LastError = null;
             Log.Result("GATT", "Connect", true, $"name=\"{DeviceName}\"");
             return true;
@@ -91,10 +100,10 @@ public sealed class WindowsGattTransport : IPodTransport
             Log.Result("GATT", "Connect", false, LastError);
             return false;
         }
-        catch (Exception e)
+        catch (Exception ex)
         {
-            LastError = Log.DescribeException(e);
-            Log.Ex("GATT", "Connect", e);
+            LastError = Log.DescribeException(ex);
+            Log.Ex("GATT", "Connect", ex);
             Cleanup();
             return false;
         }
@@ -109,8 +118,8 @@ public sealed class WindowsGattTransport : IPodTransport
             device = await BluetoothLEDevice.FromBluetoothAddressAsync(_targetAddress).AsTask(cancellationToken);
             if (device == null)
             {
-                Log.D("GATT", $"Connect: Target {_targetAddress:X12} could not be opened as BLE device");
                 LastError = "Not connected";
+                Log.D("GATT", $"Connect: target {_targetAddress:X12} could not be opened as BLE device");
                 return false;
             }
 
@@ -120,54 +129,63 @@ public sealed class WindowsGattTransport : IPodTransport
                 return false;
             }
 
-            var deviceName = !string.IsNullOrEmpty(device.Name) ? device.Name : _targetName;
-            Log.D("GATT", $"Connect: Opened BLE device name=\"{deviceName}\" addr={device.BluetoothAddress:X12} status={device.ConnectionStatus}");
+            string deviceName = !string.IsNullOrEmpty(device.Name) ? device.Name : _targetName;
+            Log.D("GATT", $"Connect: opened BLE device name=\"{deviceName}\" addr={device.BluetoothAddress:X12}");
 
-            var svcResult = await device.GetGattServicesForUuidAsync(ServiceUuid, BluetoothCacheMode.Uncached).AsTask(cancellationToken);
-            Log.D("GATT", $"Connect: Get melody service status={svcResult.Status} count={svcResult.Services.Count}");
-            if (svcResult.Status != GattCommunicationStatus.Success || svcResult.Services.Count == 0)
+            var serviceResult = await device.GetGattServicesForUuidAsync(_serviceUuid, BluetoothCacheMode.Uncached)
+                .AsTask(cancellationToken);
+            if (serviceResult.Status != GattCommunicationStatus.Success || serviceResult.Services.Count == 0)
             {
-                LastError = $"Target device does not have melody GATT service (status={svcResult.Status})";
+                LastError = $"Target device does not have GATT service {_serviceUuid:D} (status={serviceResult.Status})";
                 return false;
             }
-            service = svcResult.Services[0];
+            service = serviceResult.Services[0];
 
-            var txResult = await service.GetCharacteristicsForUuidAsync(TxCharUuid, BluetoothCacheMode.Uncached).AsTask(cancellationToken);
-            var rxResult = await service.GetCharacteristicsForUuidAsync(RxCharUuid, BluetoothCacheMode.Uncached).AsTask(cancellationToken);
-            if (txResult.Status != GattCommunicationStatus.Success || txResult.Characteristics.Count == 0 ||
-                rxResult.Status != GattCommunicationStatus.Success || rxResult.Characteristics.Count == 0)
+            var writeResult = await service.GetCharacteristicsForUuidAsync(
+                OpoLinkIdentifiers.GattWriteCharacteristicUuid, BluetoothCacheMode.Uncached).AsTask(cancellationToken);
+            var notifyResult = await service.GetCharacteristicsForUuidAsync(
+                OpoLinkIdentifiers.GattNotifyCharacteristicUuid, BluetoothCacheMode.Uncached).AsTask(cancellationToken);
+            if (writeResult.Status != GattCommunicationStatus.Success || writeResult.Characteristics.Count == 0 ||
+                notifyResult.Status != GattCommunicationStatus.Success || notifyResult.Characteristics.Count == 0)
             {
-                LastError = "Target device missing TX/RX characteristics";
+                LastError = "Target device missing GATT write/notify characteristics";
                 return false;
             }
-            var tx = txResult.Characteristics[0];
-            var rx = rxResult.Characteristics[0];
 
-            var cccd = await rx.WriteClientCharacteristicConfigurationDescriptorAsync(
+            var writeCharacteristic = writeResult.Characteristics[0];
+            var notifyCharacteristic = notifyResult.Characteristics[0];
+
+            var cccdStatus = await notifyCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
                 GattClientCharacteristicConfigurationDescriptorValue.Notify).AsTask(cancellationToken);
-            if (cccd != GattCommunicationStatus.Success)
+            if (cccdStatus != GattCommunicationStatus.Success)
             {
-                LastError = $"Write CCCD failed (status={cccd})";
+                LastError = $"Write CCCD failed (status={cccdStatus})";
                 return false;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            lock (_lock)
+            lock (_lifecycleLock)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 _device = device;
                 _service = service;
-                _txChar = tx;
-                _rxChar = rx;
+                _writeCharacteristic = writeCharacteristic;
+                _notifyCharacteristic = notifyCharacteristic;
                 DeviceName = deviceName;
                 device = null;
                 service = null;
-                _rxChar.ValueChanged += OnRxValueChanged;
+
+                _notifyCharacteristic.ValueChanged += OnNotifyValueChanged;
                 _device.ConnectionStatusChanged += OnConnectionStatusChanged;
-                _framer.Clear();
-                while (_rxQueue.TryDequeue(out _)) { }
+                lock (_codecLock)
+                {
+                    _codec.Reset();
+                    _receiveBuffer.Clear();
+                }
+                while (_receivedFrames.TryDequeue(out _)) { }
             }
-            Log.D("GATT", "Connect: Target GATT service and notifications ready");
+
+            Log.D("GATT", "Connect: GATT service and notifications ready");
             return true;
         }
         finally
@@ -181,37 +199,54 @@ public sealed class WindowsGattTransport : IPodTransport
     {
         if (sender.ConnectionStatus == BluetoothConnectionStatus.Disconnected)
         {
-            Log.D("GATT", "ConnectionStatusChanged: Device disconnected");
-            OnDisconnected();
+            Log.D("GATT", "ConnectionStatusChanged: device disconnected");
+            RaiseDisconnected();
         }
     }
 
-    private void OnRxValueChanged(GattCharacteristic sender, GattValueChangedEventArgs args)
+    private void OnNotifyValueChanged(GattCharacteristic sender, GattValueChangedEventArgs args)
     {
         try
         {
             var data = args.CharacteristicValue.ToArray();
             if (data.Length == 0) return;
-            lock (_lock)
+
+            lock (_codecLock)
             {
-                for (int i = 0; i < data.Length; i++)
-                {
-                    _framer.Add(data[i]);
-                    while (_codec.TryDecode(_framer, out var frame))
-                        _rxQueue.Enqueue(frame);
-                }
+                if (data.Length > 0) _receiveBuffer.AddRange(data);
+                while (_codec.TryDecode(_receiveBuffer, out var frame))
+                    _receivedFrames.Enqueue(frame);
             }
         }
-        catch (Exception ex) { Log.Ex("GATT", "OnRxValueChanged", ex); }
+        catch (Exception ex)
+        {
+            Log.Ex("GATT", "OnNotifyValueChanged", ex);
+        }
     }
 
     public void Send(ushort cmd, byte[] payload)
     {
-        var tx = _txChar;
-        if (tx == null) { Log.D("GATT", $"Send cmd=0x{cmd:X4} failed: TX not ready"); return; }
-
         byte[] bytes;
-        lock (_lock) { bytes = _codec.Encode(cmd, payload); }
+        lock (_codecLock) bytes = _codec.Encode(cmd, payload);
+        WriteEncoded(cmd, payload, bytes);
+    }
+
+    void ISequencedPodTransport.SendWithSequence(ushort cmd, byte[] payload, byte sequence)
+    {
+        byte[] bytes;
+        lock (_codecLock) bytes = _codec.Encode(cmd, payload, sequence);
+        WriteEncoded(cmd, payload, bytes);
+    }
+
+    private void WriteEncoded(ushort cmd, byte[]? payload, byte[] bytes)
+    {
+        var characteristic = _writeCharacteristic;
+        if (characteristic == null)
+        {
+            Log.D("GATT", $"Send cmd=0x{cmd:X4} failed: write characteristic not ready");
+            return;
+        }
+
         try
         {
             var writer = new DataWriter();
@@ -219,40 +254,49 @@ public sealed class WindowsGattTransport : IPodTransport
             var buffer = writer.DetachBuffer();
             RunSync(async () =>
             {
-                await tx.WriteValueAsync(buffer, GattWriteOption.WriteWithoutResponse);
+                await characteristic.WriteValueAsync(buffer, GattWriteOption.WriteWithoutResponse);
                 return true;
-            }, 3000);
-            Log.D("GATT", $"Send cmd=0x{cmd:X4} payload={payload?.Length ?? 0}B -> {bytes.Length}B");
+            }, WriteTimeoutMs);
+            Log.D("GATT", $"Send cmd=0x{cmd:X4} payload={payload?.Length ?? 0}B -> {bytes.Length}B (write-without-response)");
         }
-        catch (Exception ex) { Log.Ex("GATT", $"Send cmd=0x{cmd:X4}", ex); }
+        catch (Exception ex)
+        {
+            Log.Ex("GATT", $"Send cmd=0x{cmd:X4}", ex);
+        }
     }
 
     public void Poll(int timeoutMs)
     {
-        var end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (true)
         {
-            while (_rxQueue.TryDequeue(out var frame))
+            while (_receivedFrames.TryDequeue(out var frame))
             {
-                Log.D("GATT", $"Poll: Delivering frame cmd=0x{frame.Cmd:X4} payload={frame.Payload.Length}B");
-                FrameReceived?.Invoke(frame);
+                Log.D("GATT", $"Poll: delivering frame cmd=0x{frame.Cmd:X4} seq={frame.Seq} payload={frame.Payload.Length}B");
+                TransportEvents.RaiseFrame(FrameReceived, frame, "GATT");
             }
+
             if (!IsConnected) return;
-            if (DateTime.UtcNow >= end) break;
+            if (DateTime.UtcNow >= deadline) break;
             Thread.Sleep(20);
         }
-        while (_rxQueue.TryDequeue(out var frame))
+
+        while (_receivedFrames.TryDequeue(out var frame))
         {
-            Log.D("GATT", $"Poll: Delivering frame cmd=0x{frame.Cmd:X4} payload={frame.Payload.Length}B");
-            FrameReceived?.Invoke(frame);
+            Log.D("GATT", $"Poll: delivering frame cmd=0x{frame.Cmd:X4} seq={frame.Seq} payload={frame.Payload.Length}B");
+            TransportEvents.RaiseFrame(FrameReceived, frame, "GATT");
         }
     }
 
-    private void OnDisconnected()
+    private void RaiseDisconnected()
     {
-        if (!IsConnected) return;
-        IsConnected = false;
-        Disconnected?.Invoke();
+        bool notify;
+        lock (_lifecycleLock)
+        {
+            notify = IsConnected;
+            if (notify) IsConnected = false;
+        }
+        if (notify) TransportEvents.RaiseDisconnected(Disconnected, "GATT");
     }
 
     public void Close()
@@ -264,38 +308,46 @@ public sealed class WindowsGattTransport : IPodTransport
 
     private void Cleanup()
     {
-        lock (_lock)
-            CleanupLocked();
+        lock (_lifecycleLock) CleanupLocked();
     }
 
     private void CleanupLocked()
     {
-        try { if (_rxChar != null) _rxChar.ValueChanged -= OnRxValueChanged; } catch { }
+        try { if (_notifyCharacteristic != null) _notifyCharacteristic.ValueChanged -= OnNotifyValueChanged; } catch { }
         try { if (_device != null) _device.ConnectionStatusChanged -= OnConnectionStatusChanged; } catch { }
-        _rxChar = null;
-        _txChar = null;
+        _notifyCharacteristic = null;
+        _writeCharacteristic = null;
         try { _service?.Dispose(); } catch { }
         _service = null;
         try { _device?.Dispose(); } catch { }
         _device = null;
         try { _connectCts?.Dispose(); } catch { }
         _connectCts = null;
+        lock (_codecLock)
+        {
+            _codec.Reset();
+            _receiveBuffer.Clear();
+        }
     }
 
-    private static bool RunSync(Func<Task<bool>> op, int timeoutMs)
+    private static bool RunSync(Func<Task<bool>> operation, int timeoutMs)
     {
         try
         {
-            var task = op();
+            var task = operation();
             if (!task.Wait(timeoutMs))
             {
                 task.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
-                Log.D("GATT", $"RunSync: Timeout (>{timeoutMs}ms)");
+                Log.D("GATT", $"RunSync: timeout (>{timeoutMs}ms)");
                 return false;
             }
             return task.Result;
         }
-        catch (Exception ex) { Log.Ex("GATT", "RunSync", ex); return false; }
+        catch (Exception ex)
+        {
+            Log.Ex("GATT", "RunSync", ex);
+            return false;
+        }
     }
 
     public void Dispose()

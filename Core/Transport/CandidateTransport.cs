@@ -5,12 +5,13 @@ using BudsTrayApp.Core.Protocol;
 namespace BudsTrayApp.Core.Transport;
 
 /// <summary>
-/// Tries each candidate device sequentially. Failure of one candidate does not stop others.
+/// Tries candidate devices in order and keeps the first candidate whose transport connects.
 /// </summary>
-public sealed class CandidateTransport : IPodTransport
+public sealed class CandidateTransport : IPodTransport, ISequencedPodTransport
 {
     private readonly Func<IReadOnlyList<(ulong addr, string name)>> _discover;
     private readonly Func<ulong, string, IPodTransport> _createTransport;
+    private readonly object _gate = new();
     private IPodTransport? _active;
     private bool _disposed;
 
@@ -46,7 +47,10 @@ public sealed class CandidateTransport : IPodTransport
             Log.D("CANDIDATE", $"Attempting candidate [{i + 1}/{candidates.Count}] addr={addr:X12} name=\"{name}\"");
 
             bool connected;
-            try { connected = transport.Connect(); }
+            try
+            {
+                connected = transport.Connect();
+            }
             catch (Exception ex)
             {
                 Log.Ex("CANDIDATE", $"Candidate connect {addr:X12}", ex);
@@ -55,10 +59,21 @@ public sealed class CandidateTransport : IPodTransport
 
             if (connected)
             {
-                _active = transport;
-                LastError = null;
-                Log.Result("CANDIDATE", "Connect", true, $"Selected addr={addr:X12} name=\"{name}\"");
-                return true;
+                lock (_gate)
+                {
+                    if (!_disposed)
+                    {
+                        _active = transport;
+                        LastError = null;
+                        Log.Result("CANDIDATE", "Connect", true, $"Selected addr={addr:X12} name=\"{name}\"");
+                        return true;
+                    }
+                }
+                transport.FrameReceived -= ForwardFrame;
+                transport.Disconnected -= ForwardDisconnected;
+                try { transport.Dispose(); } catch { }
+                LastError = "Connection cancelled";
+                return false;
             }
 
             LastError = transport.LastError;
@@ -73,11 +88,22 @@ public sealed class CandidateTransport : IPodTransport
         return false;
     }
 
-    private void ForwardFrame(PodFrame frame) => FrameReceived?.Invoke(frame);
-    private void ForwardDisconnected() => Disconnected?.Invoke();
+    private void ForwardFrame(PodFrame frame) => TransportEvents.RaiseFrame(FrameReceived, frame, "CANDIDATE");
+    private void ForwardDisconnected() => TransportEvents.RaiseDisconnected(Disconnected, "CANDIDATE");
 
     public void Send(ushort cmd, byte[] payload) => _active?.Send(cmd, payload);
+
+    public void SendWithSequence(ushort cmd, byte[] payload, byte sequence)
+    {
+        var active = _active;
+        if (active is ISequencedPodTransport sequenced)
+            sequenced.SendWithSequence(cmd, payload, sequence);
+        else
+            active?.Send(cmd, payload);
+    }
+
     public void Poll(int timeoutMs) => _active?.Poll(timeoutMs);
+
     public void Close()
     {
         ReleaseActive();
@@ -85,18 +111,26 @@ public sealed class CandidateTransport : IPodTransport
 
     private void ReleaseActive()
     {
-        if (_active == null) return;
-        _active.FrameReceived -= ForwardFrame;
-        _active.Disconnected -= ForwardDisconnected;
-        try { _active.Close(); } catch { }
-        try { _active.Dispose(); } catch { }
-        _active = null;
+        IPodTransport? active;
+        lock (_gate)
+        {
+            active = _active;
+            _active = null;
+        }
+        if (active == null) return;
+        active.FrameReceived -= ForwardFrame;
+        active.Disconnected -= ForwardDisconnected;
+        try { active.Close(); } catch { }
+        try { active.Dispose(); } catch { }
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
         ReleaseActive();
-        _disposed = true;
     }
 }

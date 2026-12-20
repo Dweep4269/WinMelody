@@ -11,23 +11,26 @@ using Windows.Devices.Enumeration;
 using Windows.Networking.Sockets;
 using Windows.Storage.Streams;
 using BudsTrayApp.Core.Protocol;
-using BudsTrayApp.Core.Services;
 
 namespace BudsTrayApp.Core.Transport.Windows;
 
+/// <summary>
+/// WinRT RFCOMM stream transport for the BR/EDR SPP link. Discovers the corrected OPPO RFCOMM
+/// service UUID, streams through the shared OPOv1 0xAA link codec, and exposes IPodTransport plus
+/// explicit sequence sends for the transaction layer.
+/// </summary>
 [SupportedOSPlatform("windows10.0.19041.0")]
-public sealed class WindowsRfcommStreamTransport : IPodTransport
+public sealed class WindowsRfcommStreamTransport : IPodTransport, ISequencedPodTransport
 {
     public static readonly int ConnectTimeoutMs = 3000;
+    private const int ReadChunkSize = 512;
+    private const int StoreTimeoutMs = 3000;
 
-    private readonly ulong _targetAddr;
-
-    public WindowsRfcommStreamTransport() : this(0) { }
-    public WindowsRfcommStreamTransport(ulong targetAddr) { _targetAddr = targetAddr; }
-
-    private readonly IFrameCodec _codec = new SppFrameCodec();
-    private readonly List<byte> _framer = new();
-    private readonly ConcurrentQueue<PodFrame> _rxQueue = new();
+    private readonly ulong _targetAddress;
+    private readonly OpoLinkCodec _codec = new(OpoLinkCodec.SppDefaultFrameSize);
+    private readonly List<byte> _receiveBuffer = new();
+    private readonly object _codecLock = new();
+    private readonly ConcurrentQueue<PodFrame> _receivedFrames = new();
     private readonly object _sendLock = new();
     private readonly object _lifecycleLock = new();
 
@@ -41,6 +44,13 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
     private Task? _readLoop;
     private bool _disposed;
 
+    public WindowsRfcommStreamTransport() : this(0) { }
+
+    public WindowsRfcommStreamTransport(ulong targetAddr)
+    {
+        _targetAddress = targetAddr;
+    }
+
     public string? DeviceName { get; private set; }
     public string? LastError { get; private set; }
     public bool IsConnected { get; private set; }
@@ -50,7 +60,7 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
 
     public bool Connect()
     {
-        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         CancellationTokenSource cts;
         lock (_lifecycleLock)
         {
@@ -59,21 +69,21 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
             _connectCts?.Dispose();
             _connectCts = cts = new CancellationTokenSource(ConnectTimeoutMs);
         }
+
         try
         {
-            Log.D("RFSOCK", $"Connect: Start (timeout budget={ConnectTimeoutMs}ms)");
+            Log.D("RFSOCK", $"Connect: start (timeout budget={ConnectTimeoutMs}ms)");
             var connectTask = ConnectAsyncCore(cts.Token);
             if (!BoundedTaskWait.Wait(connectTask, ConnectTimeoutMs, CancelConnectingSocket, out var connected))
             {
-                LastError = $"RFCOMM connect timed out ({sw.ElapsedMilliseconds}ms)";
+                LastError = $"RFCOMM connect timed out ({watch.ElapsedMilliseconds}ms)";
                 Log.Result("RFSOCK", "Connect", false, LastError);
                 return false;
             }
             if (!connected)
             {
                 Cleanup();
-                if (string.IsNullOrEmpty(LastError))
-                    LastError = $"RFCOMM connect failed ({sw.ElapsedMilliseconds}ms, ConnectAsyncCore returned false)";
+                LastError ??= $"RFCOMM connect failed ({watch.ElapsedMilliseconds}ms)";
                 Log.Result("RFSOCK", "Connect", false, LastError);
                 return false;
             }
@@ -90,27 +100,27 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
                 StartReadLoopLocked();
             }
             LastError = null;
-            Log.Result("RFSOCK", "Connect", true, $"name=\"{DeviceName}\" elapsed {sw.ElapsedMilliseconds}ms");
+            Log.Result("RFSOCK", "Connect", true, $"name=\"{DeviceName}\" elapsed {watch.ElapsedMilliseconds}ms");
             return true;
         }
         catch (OperationCanceledException)
         {
-            LastError = $"RFCOMM connect cancelled or timed out ({sw.ElapsedMilliseconds}ms)";
+            LastError = $"RFCOMM connect cancelled or timed out ({watch.ElapsedMilliseconds}ms)";
             Cleanup();
             Log.Result("RFSOCK", "Connect", false, LastError);
             return false;
         }
         catch (ObjectDisposedException) when (cts.IsCancellationRequested)
         {
-            LastError = $"RFCOMM connect cancelled or timed out ({sw.ElapsedMilliseconds}ms)";
+            LastError = $"RFCOMM connect cancelled or timed out ({watch.ElapsedMilliseconds}ms)";
             Cleanup();
             Log.Result("RFSOCK", "Connect", false, LastError);
             return false;
         }
-        catch (Exception e)
+        catch (Exception ex)
         {
-            LastError = Log.DescribeException(e);
-            Log.Ex("RFSOCK", $"Connect ({sw.ElapsedMilliseconds}ms)", e);
+            LastError = Log.DescribeException(ex);
+            Log.Ex("RFSOCK", $"Connect ({watch.ElapsedMilliseconds}ms)", ex);
             Cleanup();
             return false;
         }
@@ -118,26 +128,26 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
 
     private async Task<bool> ConnectAsyncCore(CancellationToken cancellationToken)
     {
-        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         RfcommDeviceService? service = null;
         StreamSocket? socket = null;
         DataWriter? writer = null;
         DataReader? reader = null;
         try
         {
-            service = await RfcommServiceFinder.FindServiceAsync(_targetAddr, cancellationToken);
-            Log.D("RFSOCK", $"Connect: Uncached SDP took {sw.ElapsedMilliseconds}ms target={_targetAddr:X12}");
-            if (service?.Device == null || service.Device.BluetoothAddress != _targetAddr)
+            service = await RfcommServiceFinder.FindServiceAsync(_targetAddress, cancellationToken);
+            Log.D("RFSOCK", $"Connect: SDP lookup took {watch.ElapsedMilliseconds}ms target={_targetAddress:X12}");
+            if (service?.Device == null || service.Device.BluetoothAddress != _targetAddress)
             {
                 LastError = service == null
-                    ? $"Target {_targetAddr:X12} OPPO SPP RFCOMM service not found"
-                    : $"RFCOMM service address mismatch: target={_targetAddr:X12} actual={service.Device.BluetoothAddress:X12}";
+                    ? $"Target {_targetAddress:X12} OPPO SPP RFCOMM service not found"
+                    : $"RFCOMM service address mismatch: target={_targetAddress:X12} actual={service.Device.BluetoothAddress:X12}";
                 return false;
             }
 
             var dev = service.Device;
-            var deviceName = dev.Name ?? "OPPO Earbuds";
-            Log.D("RFSOCK", $"Connect: Matched target service name=\"{deviceName}\" host={service.ConnectionHostName} svc={service.ConnectionServiceName}");
+            string deviceName = dev.Name ?? "OPPO Earbuds";
+            Log.D("RFSOCK", $"Connect: matched service name=\"{deviceName}\" host={service.ConnectionHostName} svc={service.ConnectionServiceName}");
 
             socket = new StreamSocket();
             lock (_lifecycleLock)
@@ -145,8 +155,7 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
                 cancellationToken.ThrowIfCancellationRequested();
                 _connectingSocket = socket;
             }
-            await socket.ConnectAsync(service.ConnectionHostName, service.ConnectionServiceName)
-                .AsTask(cancellationToken);
+            await socket.ConnectAsync(service.ConnectionHostName, service.ConnectionServiceName).AsTask(cancellationToken);
             writer = new DataWriter(socket.OutputStream);
             reader = new DataReader(socket.InputStream) { InputStreamOptions = InputStreamOptions.Partial };
 
@@ -158,17 +167,20 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
                 _socket = socket;
                 _writer = writer;
                 _reader = reader;
-                if (ReferenceEquals(_connectingSocket, socket))
-                    _connectingSocket = null;
+                if (ReferenceEquals(_connectingSocket, socket)) _connectingSocket = null;
                 DeviceName = deviceName;
                 service = null;
                 socket = null;
                 writer = null;
                 reader = null;
-                _framer.Clear();
-                while (_rxQueue.TryDequeue(out _)) { }
+                lock (_codecLock)
+                {
+                    _codec.Reset();
+                    _receiveBuffer.Clear();
+                }
+                while (_receivedFrames.TryDequeue(out _)) { }
             }
-            Log.D("RFSOCK", $"Connect: StreamSocket ready ({sw.ElapsedMilliseconds}ms)");
+            Log.D("RFSOCK", $"Connect: StreamSocket ready ({watch.ElapsedMilliseconds}ms)");
             return true;
         }
         finally
@@ -178,8 +190,7 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
             try { socket?.Dispose(); } catch { }
             lock (_lifecycleLock)
             {
-                if (ReferenceEquals(_connectingSocket, socket))
-                    _connectingSocket = null;
+                if (ReferenceEquals(_connectingSocket, socket)) _connectingSocket = null;
             }
             try { service?.Dispose(); } catch { }
         }
@@ -200,8 +211,8 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
     private void StartReadLoopLocked()
     {
         _readCts = new CancellationTokenSource();
-        var ct = _readCts.Token;
-        _readLoop = Task.Run(() => ReadLoopAsync(ct), ct);
+        var token = _readCts.Token;
+        _readLoop = Task.Run(() => ReadLoopAsync(token), token);
     }
 
     private async Task ReadLoopAsync(CancellationToken ct)
@@ -212,19 +223,20 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
         {
             while (!ct.IsCancellationRequested)
             {
-                uint got = await reader.LoadAsync(512).AsTask(ct);
-                if (got == 0) { Log.D("RFSOCK", "ReadLoop: Remote closed (load=0)"); break; }
+                uint got = await reader.LoadAsync(ReadChunkSize).AsTask(ct);
+                if (got == 0)
+                {
+                    Log.D("RFSOCK", "ReadLoop: remote closed (load=0)");
+                    break;
+                }
 
                 var chunk = new byte[got];
                 reader.ReadBytes(chunk);
-                lock (_framer)
+                lock (_codecLock)
                 {
-                    for (int i = 0; i < chunk.Length; i++)
-                    {
-                        _framer.Add(chunk[i]);
-                        while (_codec.TryDecode(_framer, out var frame))
-                            _rxQueue.Enqueue(frame);
-                    }
+                    _receiveBuffer.AddRange(chunk);
+                    while (_codec.TryDecode(_receiveBuffer, out var frame))
+                        _receivedFrames.Enqueue(frame);
                 }
             }
         }
@@ -246,48 +258,74 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
 
     public void Send(ushort cmd, byte[] payload)
     {
-        var writer = _writer;
-        if (writer == null) { Log.D("RFSOCK", $"Send cmd=0x{cmd:X4} failed: not connected"); return; }
+        byte[] bytes;
+        lock (_codecLock) bytes = _codec.Encode(cmd, payload);
+        SendBytes(cmd, payload, bytes);
+    }
 
-        byte[] bytes = _codec.Encode(cmd, payload);
+    void ISequencedPodTransport.SendWithSequence(ushort cmd, byte[] payload, byte sequence)
+    {
+        byte[] bytes;
+        lock (_codecLock) bytes = _codec.Encode(cmd, payload, sequence);
+        SendBytes(cmd, payload, bytes);
+    }
+
+    private void SendBytes(ushort cmd, byte[]? payload, byte[] bytes)
+    {
+        var writer = _writer;
+        if (writer == null)
+        {
+            Log.D("RFSOCK", $"Send cmd=0x{cmd:X4} failed: not connected");
+            return;
+        }
+
         try
         {
             lock (_sendLock)
             {
                 writer.WriteBytes(bytes);
-                RunSync(async () => { await writer.StoreAsync(); return true; }, 3000);
+                RunSync(async () => { await writer.StoreAsync(); return true; }, StoreTimeoutMs);
             }
             Log.D("RFSOCK", $"Send cmd=0x{cmd:X4} payload={payload?.Length ?? 0}B -> {bytes.Length}B");
         }
-        catch (Exception ex) { Log.Ex("RFSOCK", $"Send cmd=0x{cmd:X4}", ex); }
+        catch (Exception ex)
+        {
+            Log.Ex("RFSOCK", $"Send cmd=0x{cmd:X4}", ex);
+        }
     }
 
     public void Poll(int timeoutMs)
     {
-        var end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (true)
         {
-            while (_rxQueue.TryDequeue(out var frame))
+            while (_receivedFrames.TryDequeue(out var frame))
             {
-                Log.D("RFSOCK", $"Poll: Delivering frame cmd=0x{frame.Cmd:X4} payload={frame.Payload.Length}B");
-                FrameReceived?.Invoke(frame);
+                Log.D("RFSOCK", $"Poll: delivering frame cmd=0x{frame.Cmd:X4} seq={frame.Seq} payload={frame.Payload.Length}B");
+                TransportEvents.RaiseFrame(FrameReceived, frame, "RFSOCK");
             }
+
             if (!IsConnected) return;
-            if (DateTime.UtcNow >= end) break;
+            if (DateTime.UtcNow >= deadline) break;
             Thread.Sleep(20);
         }
-        while (_rxQueue.TryDequeue(out var frame))
+
+        while (_receivedFrames.TryDequeue(out var frame))
         {
-            Log.D("RFSOCK", $"Poll: Delivering frame cmd=0x{frame.Cmd:X4} payload={frame.Payload.Length}B");
-            FrameReceived?.Invoke(frame);
+            Log.D("RFSOCK", $"Poll: delivering frame cmd=0x{frame.Cmd:X4} seq={frame.Seq} payload={frame.Payload.Length}B");
+            TransportEvents.RaiseFrame(FrameReceived, frame, "RFSOCK");
         }
     }
 
     private void OnDisconnected()
     {
-        if (!IsConnected) return;
-        IsConnected = false;
-        Disconnected?.Invoke();
+        bool notify;
+        lock (_lifecycleLock)
+        {
+            notify = IsConnected;
+            if (notify) IsConnected = false;
+        }
+        if (notify) TransportEvents.RaiseDisconnected(Disconnected, "RFSOCK");
     }
 
     public void Close()
@@ -300,8 +338,7 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
 
     private void Cleanup()
     {
-        lock (_lifecycleLock)
-            CleanupLocked();
+        lock (_lifecycleLock) CleanupLocked();
     }
 
     private void CleanupLocked()
@@ -321,13 +358,18 @@ public sealed class WindowsRfcommStreamTransport : IPodTransport
         _connectCts = null;
         _readCts = null;
         _readLoop = null;
+        lock (_codecLock)
+        {
+            _codec.Reset();
+            _receiveBuffer.Clear();
+        }
     }
 
-    private static bool RunSync(Func<Task<bool>> op, int timeoutMs)
+    private static bool RunSync(Func<Task<bool>> operation, int timeoutMs)
     {
         try
         {
-            var task = op();
+            var task = operation();
             if (!task.Wait(timeoutMs))
             {
                 task.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
@@ -357,12 +399,16 @@ internal static class RfcommServiceFinder
         ulong targetAddr,
         CancellationToken cancellationToken)
     {
-        var svc = await FindByServiceUuidAsync(targetAddr, cancellationToken);
-        if (svc != null) { Log.D("BT", "RfcommFinder: Hit via Service UUID enumeration"); return svc; }
+        var service = await FindByServiceUuidAsync(targetAddr, cancellationToken);
+        if (service != null)
+        {
+            Log.D("BT", "RfcommFinder: hit via service UUID enumeration");
+            return service;
+        }
 
-        svc = await FindByPairedDeviceAsync(targetAddr, cancellationToken);
-        if (svc != null) Log.D("BT", "RfcommFinder: Hit via paired device");
-        return svc;
+        service = await FindByPairedDeviceAsync(targetAddr, cancellationToken);
+        if (service != null) Log.D("BT", "RfcommFinder: hit via paired device");
+        return service;
     }
 
     private static async Task<RfcommDeviceService?> FindByServiceUuidAsync(
@@ -371,21 +417,21 @@ internal static class RfcommServiceFinder
     {
         try
         {
-            var serviceId = RfcommServiceId.FromUuid(OppoProtocol.OppoSppUuid);
+            var serviceId = RfcommServiceId.FromUuid(OpoLinkIdentifiers.RfcommServiceUuid);
             string selector = RfcommDeviceService.GetDeviceSelector(serviceId);
             var devices = await DeviceInformation.FindAllAsync(selector).AsTask(cancellationToken);
-            Log.D("BT", $"RfcommFinder: Service UUID enumerated {devices.Count} candidates target={targetAddr:X12}");
+            Log.D("BT", $"RfcommFinder: service UUID enumerated {devices.Count} candidates target={targetAddr:X12}");
 
-            foreach (var di in devices)
+            foreach (var info in devices)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var svc = await TryOpenAsync(di.Id, cancellationToken);
-                if (svc?.Device != null && svc.Device.BluetoothAddress == targetAddr)
+                var service = await TryOpenAsync(info.Id, cancellationToken);
+                if (service?.Device != null && service.Device.BluetoothAddress == targetAddr)
                 {
-                    Log.D("BT", $"RfcommFinder: Target address matched name=\"{di.Name}\"");
-                    return await ResolveFreshAsync(svc, cancellationToken);
+                    Log.D("BT", $"RfcommFinder: target address matched name=\"{info.Name}\"");
+                    return await ResolveFreshAsync(service, cancellationToken);
                 }
-                svc?.Dispose();
+                service?.Dispose();
             }
         }
         catch (OperationCanceledException) { throw; }
@@ -405,15 +451,15 @@ internal static class RfcommServiceFinder
         {
             string selector = BluetoothDevice.GetDeviceSelectorFromPairingState(true);
             var devices = await DeviceInformation.FindAllAsync(selector).AsTask(cancellationToken);
-            var serviceId = RfcommServiceId.FromUuid(OppoProtocol.OppoSppUuid);
+            var serviceId = RfcommServiceId.FromUuid(OpoLinkIdentifiers.RfcommServiceUuid);
 
-            foreach (var di in devices)
+            foreach (var info in devices)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var dev = await BluetoothDevice.FromIdAsync(di.Id).AsTask(cancellationToken);
-                if (dev == null || dev.BluetoothAddress != targetAddr) continue;
+                var device = await BluetoothDevice.FromIdAsync(info.Id).AsTask(cancellationToken);
+                if (device == null || device.BluetoothAddress != targetAddr) continue;
 
-                var result = await dev.GetRfcommServicesForIdAsync(serviceId, BluetoothCacheMode.Uncached)
+                var result = await device.GetRfcommServicesForIdAsync(serviceId, BluetoothCacheMode.Uncached)
                     .AsTask(cancellationToken);
                 if (result.Services.Count > 0) return result.Services[0];
             }
@@ -433,17 +479,17 @@ internal static class RfcommServiceFinder
     {
         try
         {
-            var dev = cached.Device;
-            if (dev == null) return cached;
+            var device = cached.Device;
+            if (device == null) return cached;
 
-            var serviceId = RfcommServiceId.FromUuid(OppoProtocol.OppoSppUuid);
-            var fresh = await dev.GetRfcommServicesForIdAsync(serviceId, BluetoothCacheMode.Uncached)
+            var serviceId = RfcommServiceId.FromUuid(OpoLinkIdentifiers.RfcommServiceUuid);
+            var fresh = await device.GetRfcommServicesForIdAsync(serviceId, BluetoothCacheMode.Uncached)
                 .AsTask(cancellationToken);
             if (fresh.Services.Count > 0)
             {
-                var svc = fresh.Services[0];
-                Log.D("BT", $"RfcommFinder: Uncached SDP svc={svc.ConnectionServiceName}");
-                return svc;
+                var service = fresh.Services[0];
+                Log.D("BT", $"RfcommFinder: uncached SDP svc={service.ConnectionServiceName}");
+                return service;
             }
         }
         catch (OperationCanceledException) { throw; }

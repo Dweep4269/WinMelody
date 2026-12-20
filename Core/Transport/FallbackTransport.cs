@@ -4,10 +4,10 @@ using BudsTrayApp.Core.Protocol;
 namespace BudsTrayApp.Core.Transport;
 
 /// <summary>
-/// Composite transport: tries multiple IPodTransport instances in priority order.
-/// First to connect successfully becomes the active link.
+/// Priority-ordered composite transport: tries transport factories in sequence and keeps the
+/// first successful connection active. Supports cancellation across connect generations.
 /// </summary>
-public sealed class FallbackTransport : IPodTransport
+public sealed class FallbackTransport : IPodTransport, ISequencedPodTransport
 {
     private readonly Func<IPodTransport>[] _factories;
     private readonly object _lifecycleLock = new();
@@ -39,11 +39,26 @@ public sealed class FallbackTransport : IPodTransport
             generation = _connectionGeneration;
         }
 
-        var swAll = System.Diagnostics.Stopwatch.StartNew();
+        // Release any link from a previous session before starting a new one.
+        IPodTransport? previous;
+        lock (_lifecycleLock)
+        {
+            previous = _active;
+            _active = null;
+        }
+        if (previous != null)
+        {
+            previous.FrameReceived -= ForwardFrame;
+            previous.Disconnected -= ForwardDisconnected;
+            try { previous.Close(); } catch { }
+            try { previous.Dispose(); } catch { }
+        }
+
+        var totalWatch = System.Diagnostics.Stopwatch.StartNew();
         for (int i = 0; i < _factories.Length; i++)
         {
             var candidate = _factories[i]();
-            var label = candidate.GetType().Name;
+            string label = candidate.GetType().Name;
             Log.D("FALLBACK", $"Trying transport [{i + 1}/{_factories.Length}] {label}");
 
             candidate.FrameReceived += ForwardFrame;
@@ -55,13 +70,13 @@ public sealed class FallbackTransport : IPodTransport
                 {
                     candidate.FrameReceived -= ForwardFrame;
                     candidate.Disconnected -= ForwardDisconnected;
-                    candidate.Dispose();
+                    try { candidate.Dispose(); } catch { }
                     return false;
                 }
                 _connecting = candidate;
             }
 
-            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
             bool ok;
             try { ok = candidate.Connect(); }
             catch (Exception ex) { Log.Ex("FALLBACK", $"{label}.Connect", ex); ok = false; }
@@ -77,7 +92,8 @@ public sealed class FallbackTransport : IPodTransport
             if (ok && !cancelled)
             {
                 LastError = null;
-                Log.Result("FALLBACK", "Connect", true, $"Active link={label} ({sw.ElapsedMilliseconds}ms, total {swAll.ElapsedMilliseconds}ms)");
+                Log.Result("FALLBACK", "Connect", true,
+                    $"Active link={label} ({watch.ElapsedMilliseconds}ms, total {totalWatch.ElapsedMilliseconds}ms)");
                 return true;
             }
 
@@ -87,21 +103,33 @@ public sealed class FallbackTransport : IPodTransport
             try { candidate.Dispose(); } catch { }
             if (cancelled)
             {
-                Log.D("FALLBACK", $"{label} Connect cancelled ({sw.ElapsedMilliseconds}ms)");
+                Log.D("FALLBACK", $"{label} Connect cancelled ({watch.ElapsedMilliseconds}ms)");
                 return false;
             }
-            Log.D("FALLBACK", $"[{i + 1}/{_factories.Length}] {label} failed ({sw.ElapsedMilliseconds}ms): {candidate.LastError}");
+            Log.D("FALLBACK", $"[{i + 1}/{_factories.Length}] {label} failed ({watch.ElapsedMilliseconds}ms): {candidate.LastError}");
         }
 
-        Log.Result("FALLBACK", "Connect", false, $"All transports failed (total {swAll.ElapsedMilliseconds}ms; last reason: {LastError})");
+        Log.Result("FALLBACK", "Connect", false,
+            $"All transports failed (total {totalWatch.ElapsedMilliseconds}ms; last reason: {LastError})");
         return false;
     }
 
-    private void ForwardFrame(PodFrame f) => FrameReceived?.Invoke(f);
-    private void ForwardDisconnected() => Disconnected?.Invoke();
+    private void ForwardFrame(PodFrame frame) => TransportEvents.RaiseFrame(FrameReceived, frame, "FALLBACK");
+    private void ForwardDisconnected() => TransportEvents.RaiseDisconnected(Disconnected, "FALLBACK");
 
     public void Send(ushort cmd, byte[] payload) => _active?.Send(cmd, payload);
+
+    public void SendWithSequence(ushort cmd, byte[] payload, byte sequence)
+    {
+        var active = _active;
+        if (active is ISequencedPodTransport sequenced)
+            sequenced.SendWithSequence(cmd, payload, sequence);
+        else
+            active?.Send(cmd, payload);
+    }
+
     public void Poll(int timeoutMs) => _active?.Poll(timeoutMs);
+
     public void Close()
     {
         IPodTransport? active;
@@ -122,8 +150,20 @@ public sealed class FallbackTransport : IPodTransport
 
     public void Dispose()
     {
-        if (_disposed) return;
-        try { _active?.Dispose(); } catch { }
-        _disposed = true;
+        IPodTransport? active;
+        IPodTransport? connecting;
+        lock (_lifecycleLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _connectionGeneration++;
+            active = _active;
+            connecting = _connecting;
+        }
+        try { connecting?.Dispose(); } catch { }
+        if (!ReferenceEquals(active, connecting))
+        {
+            try { active?.Dispose(); } catch { }
+        }
     }
 }

@@ -8,8 +8,12 @@ using BudsTrayApp.Core.Services;
 
 namespace BudsTrayApp.Core.Transport.Windows;
 
+/// <summary>
+/// Windows connection coordinator: discovers connected/candidate earbuds, tries the RFCOMM,
+/// Winsock SPP and GATT backends in order, and keeps the first successful link active.
+/// </summary>
 [SupportedOSPlatform("windows10.0.19041.0")]
-public sealed class WindowsConnectionTransport : IPodTransport
+public sealed class WindowsConnectionTransport : IPodTransport, ISequencedPodTransport
 {
     private const int DefaultConnectBudgetMs = 15000;
 
@@ -72,7 +76,6 @@ public sealed class WindowsConnectionTransport : IPodTransport
 
         var candidates = Normalize(_discoverConnected());
         Log.D("WINCONNECT", $"Discovered {candidates.Count} connected candidates");
-
         if (candidates.Count == 0)
         {
             LastError = "No connected supported earbuds found";
@@ -95,7 +98,7 @@ public sealed class WindowsConnectionTransport : IPodTransport
             if (selected != null)
             {
                 Attach(selected);
-                var accepted = false;
+                bool accepted = false;
                 lock (_gate)
                 {
                     if (!_disposed && generation == _generation)
@@ -110,6 +113,7 @@ public sealed class WindowsConnectionTransport : IPodTransport
                     ReleaseLocked(selected);
                     return Cancelled();
                 }
+
                 LastError = null;
                 Log.Result("WINCONNECT", "Connect", true,
                     $"addr={addr:X12} transport={selected.GetType().Name} elapsed={budget.ElapsedMilliseconds}ms");
@@ -122,7 +126,37 @@ public sealed class WindowsConnectionTransport : IPodTransport
         return false;
     }
 
-    public void Send(ushort cmd, byte[] payload) => _active?.Send(cmd, payload);
+    public void Send(ushort cmd, byte[] payload)
+    {
+        var active = _active;
+        if (active == null) return;
+        if (active is ISequencedPodTransport sequenced)
+            sequenced.SendWithSequence(cmd, payload, NextSequence());
+        else
+            active.Send(cmd, payload);
+    }
+
+    public void SendWithSequence(ushort cmd, byte[] payload, byte sequence)
+    {
+        var active = _active;
+        if (active is ISequencedPodTransport sequenced)
+            sequenced.SendWithSequence(cmd, payload, sequence);
+        else
+            active?.Send(cmd, payload);
+    }
+
+    private byte NextSequence()
+    {
+        lock (_gate)
+        {
+            byte seq = _sequence;
+            _sequence = unchecked((byte)(_sequence + 1));
+            return seq;
+        }
+    }
+
+    private byte _sequence;
+
     public void Poll(int timeoutMs) => _active?.Poll(timeoutMs);
 
     public void Close()
@@ -195,7 +229,7 @@ public sealed class WindowsConnectionTransport : IPodTransport
                 continue;
             }
 
-            var remainingMs = (int)Math.Max(1, _connectBudgetMs - budget.ElapsedMilliseconds);
+            int remainingMs = (int)Math.Max(1, _connectBudgetMs - budget.ElapsedMilliseconds);
             Log.D("WINCONNECT", $"Trying {transport.GetType().Name} addr={addr:X12}, remaining={remainingMs}ms");
             bool ok;
             try
@@ -210,11 +244,9 @@ public sealed class WindowsConnectionTransport : IPodTransport
             }
             RemoveConnecting(transport);
 
-            if (ok && IsCurrent(generation))
-                return transport;
+            if (ok && IsCurrent(generation)) return transport;
 
-            if (IsCurrent(generation))
-                RecordChannelFailure(addr, i);
+            if (IsCurrent(generation)) RecordChannelFailure(addr, i);
             ReleaseLocked(transport);
         }
 
@@ -227,7 +259,7 @@ public sealed class WindowsConnectionTransport : IPodTransport
         lock (_gate)
         {
             var key = (addr, channel);
-            var failures = _channelFailures.GetValueOrDefault(key) + 1;
+            int failures = _channelFailures.GetValueOrDefault(key) + 1;
             _channelFailures[key] = failures;
             if (failures == 21)
                 Log.D("WINCONNECT", $"Pausing device addr={addr:X12} channel={channel} ({failures} failures)");
@@ -261,8 +293,8 @@ public sealed class WindowsConnectionTransport : IPodTransport
         transport.Disconnected -= ForwardDisconnected;
     }
 
-    private void ForwardFrame(PodFrame frame) => FrameReceived?.Invoke(frame);
-    private void ForwardDisconnected() => Disconnected?.Invoke();
+    private void ForwardFrame(PodFrame frame) => TransportEvents.RaiseFrame(FrameReceived, frame, "WINCONNECT");
+    private void ForwardDisconnected() => TransportEvents.RaiseDisconnected(Disconnected, "WINCONNECT");
 
     private void Release(IPodTransport? transport)
     {

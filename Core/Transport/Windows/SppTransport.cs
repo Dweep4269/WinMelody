@@ -8,20 +8,28 @@ using BudsTrayApp.Core.Services;
 
 namespace BudsTrayApp.Core.Transport.Windows;
 
+/// <summary>
+/// Winsock RFCOMM fallback transport. Opens the corrected OPPO RFCOMM service UUID via SDP and
+/// falls back to raw RFCOMM channels 15/1. Uses the shared OPOv1 0xAA link codec.
+/// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class SppTransport : IPodTransport
+public sealed class SppTransport : IPodTransport, ISequencedPodTransport
 {
     private IntPtr _socket = IntPtr.Zero;
     private IntPtr _connectingSocket = IntPtr.Zero;
-    private readonly object _lock = new();
-    private readonly byte[] _recvBuf = new byte[512];
-    private readonly List<byte> _framer = new();
-    private readonly IFrameCodec _codec = new SppFrameCodec();
+    private readonly object _socketLock = new();
+    private readonly object _codecLock = new();
+    private readonly byte[] _receiveChunk = new byte[512];
+    private readonly List<byte> _receiveBuffer = new();
+    private readonly OpoLinkCodec _codec = new(OpoLinkCodec.SppDefaultFrameSize);
     private readonly IDeviceLocator _locator;
     private int _connectGeneration;
     private bool _disposed;
 
-    public SppTransport(IDeviceLocator locator) { _locator = locator; }
+    public SppTransport(IDeviceLocator locator)
+    {
+        _locator = locator ?? throw new ArgumentNullException(nameof(locator));
+    }
 
     public string? DeviceName { get; private set; }
     public string? LastError { get; private set; }
@@ -77,7 +85,7 @@ public sealed class SppTransport : IPodTransport
     private const int WSAEWOULDBLOCK = 10035;
     private const int WSAETIMEDOUT = 10060;
     private const int FIONBIO = unchecked((int)0x8004667E);
-    private const int RecvTimeoutMs = 400;
+    private const int ReceiveTimeoutMs = 400;
     private const int ConnectTimeoutMs = 500;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -112,15 +120,18 @@ public sealed class SppTransport : IPodTransport
         lock (WsaStartLock)
         {
             if (_wsaStarted != 0) return;
-            var wsaPtr = Marshal.AllocHGlobal(512);
+            var wsaData = Marshal.AllocHGlobal(512);
             try
             {
-                int result = WSAStartup(0x0202, wsaPtr);
+                int result = WSAStartup(0x0202, wsaData);
                 if (result != 0)
-                    throw new InvalidOperationException($"WSAStartup failed: {Wsa(result)}");
+                    throw new InvalidOperationException($"WSAStartup failed: {FormatWsa(result)}");
                 Volatile.Write(ref _wsaStarted, 1);
             }
-            finally { Marshal.FreeHGlobal(wsaPtr); }
+            finally
+            {
+                Marshal.FreeHGlobal(wsaData);
+            }
         }
     }
 
@@ -129,21 +140,22 @@ public sealed class SppTransport : IPodTransport
         int generation = Interlocked.Increment(ref _connectGeneration);
         try
         {
-            Log.D("BT", "Connect: Start (Winsock SPP Fallback)");
+            Log.D("BT", "Connect: start Winsock SPP fallback");
             EnsureWsaStarted();
             CloseSockets(invalidateAttempt: false);
 
-            var swLoc = System.Diagnostics.Stopwatch.StartNew();
+            var locateWatch = System.Diagnostics.Stopwatch.StartNew();
             var (addr, name) = _locator.Locate();
-            Log.D("BT", $"Connect: Locate took {swLoc.ElapsedMilliseconds}ms -> addr={addr:X12} name=\"{name}\"");
+            Log.D("BT", $"Connect: locate took {locateWatch.ElapsedMilliseconds}ms -> addr={addr:X12} name=\"{name}\"");
             if (addr == 0)
             {
                 LastError = "Paired device not found";
                 Log.Result("BT", "Connect", false, LastError);
                 return false;
             }
-            DeviceName = name ?? ("Earbuds " + addr.ToString("X12"));
-            Log.D("BT", $"Connect: Target addr={addr:X12} name=\"{DeviceName}\"");
+
+            DeviceName = string.IsNullOrEmpty(name) ? "Earbuds " + addr.ToString("X12") : name;
+            Log.D("BT", $"Connect: target addr={addr:X12} name=\"{DeviceName}\"");
 
             IntPtr sock = TryConnectRaw(addr, OppoProtocol.OppoSppUuid, 0);
             if (sock == IntPtr.Zero) sock = TryConnectRaw(addr, Guid.Empty, 15);
@@ -158,25 +170,34 @@ public sealed class SppTransport : IPodTransport
                 return false;
             }
 
-            lock (_lock)
+            lock (_socketLock)
             {
-                if (generation != _connectGeneration) { closesocket(sock); return false; }
+                if (generation != _connectGeneration)
+                {
+                    closesocket(sock);
+                    return false;
+                }
                 _socket = sock;
             }
 
-            int rcvTimeout = RecvTimeoutMs;
-            setsockopt(_socket, SOL_SOCKET, SO_RCVTIMEO, ref rcvTimeout, sizeof(int));
+            int receiveTimeout = ReceiveTimeoutMs;
+            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, ref receiveTimeout, sizeof(int));
 
-            _framer.Clear();
+            lock (_codecLock)
+            {
+                _codec.Reset();
+                _receiveBuffer.Clear();
+            }
+
             IsConnected = true;
             LastError = null;
             Log.Result("BT", "Connect", true, $"name=\"{DeviceName}\"");
             return true;
         }
-        catch (Exception e)
+        catch (Exception ex)
         {
-            LastError = e.Message;
-            Log.Ex("BT", "Connect", e);
+            LastError = ex.Message;
+            Log.Ex("BT", "Connect", ex);
             return false;
         }
     }
@@ -184,7 +205,7 @@ public sealed class SppTransport : IPodTransport
     private void CloseSockets(bool invalidateAttempt = true)
     {
         if (invalidateAttempt) Interlocked.Increment(ref _connectGeneration);
-        lock (_lock)
+        lock (_socketLock)
         {
             if (_socket != IntPtr.Zero)
             {
@@ -203,42 +224,72 @@ public sealed class SppTransport : IPodTransport
     {
         string uuidTag = serviceUuid == Guid.Empty ? "empty" : serviceUuid.ToString("D")[..8];
         string label = $"TryConnect(addr={btAddr:X12}, uuid={uuidTag}, port={port})";
-        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
 
         IntPtr sock = socket(AF_BTH, SOCK_STREAM, BTHPROTO_RFCOMM);
-        if (sock == InvalidSocket || sock == IntPtr.Zero) { Log.Result("BT", $"{label} socket()", false, Wsa(WSAGetLastError())); return IntPtr.Zero; }
+        if (sock == InvalidSocket || sock == IntPtr.Zero)
+        {
+            Log.Result("BT", $"{label} socket()", false, FormatWsa(WSAGetLastError()));
+            return IntPtr.Zero;
+        }
         Log.D("BT", $"{label} new socket=0x{sock.ToInt64():X}");
 
-        var sa = new SockAddrBth { family = AF_BTH, btAddr = btAddr, serviceClassId = serviceUuid, port = port };
-        var saPtr = Marshal.AllocHGlobal(Marshal.SizeOf(sa));
-        Marshal.StructureToPtr(sa, saPtr, false);
+        var address = new SockAddrBth { family = AF_BTH, btAddr = btAddr, serviceClassId = serviceUuid, port = port };
+        IntPtr addressPtr = Marshal.AllocHGlobal(Marshal.SizeOf(address));
+        Marshal.StructureToPtr(address, addressPtr, false);
         bool connected = false;
         try
         {
-            uint nb = 1; ioctlsocket(sock, FIONBIO, ref nb);
-            int res = connect(sock, saPtr, Marshal.SizeOf(sa));
-            if (res == 0) { Log.Result("BT", label, true, $"Connected immediately ({sw.ElapsedMilliseconds}ms)"); connected = RestoreBlocking(sock); }
-            else if (WSAGetLastError() != WSAEWOULDBLOCK) { Log.Result("BT", label, false, $"connect failed ({sw.ElapsedMilliseconds}ms)"); return IntPtr.Zero; }
+            uint nonBlocking = 1;
+            ioctlsocket(sock, FIONBIO, ref nonBlocking);
+            int result = connect(sock, addressPtr, Marshal.SizeOf(address));
+            if (result == 0)
+            {
+                Log.Result("BT", label, true, $"connected immediately ({watch.ElapsedMilliseconds}ms)");
+                connected = RestoreBlocking(sock);
+            }
+            else if (WSAGetLastError() != WSAEWOULDBLOCK)
+            {
+                Log.Result("BT", label, false, $"connect failed ({watch.ElapsedMilliseconds}ms)");
+                return IntPtr.Zero;
+            }
             else
             {
-                var wfds = new FdSet { fd_count = 1, fd_array0 = sock };
-                var efds = new FdSet { fd_count = 1, fd_array0 = sock };
-                var tv = new TimeVal { tv_sec = ConnectTimeoutMs / 1000, tv_usec = (ConnectTimeoutMs % 1000) * 1000 };
-                int sel = select(0, IntPtr.Zero, ref wfds, ref efds, ref tv);
-                if (sel <= 0) { Log.Result("BT", label, false, "select timeout/failed"); return IntPtr.Zero; }
-                int soErr = 0, soLen = sizeof(int);
-                if (getsockopt(sock, SOL_SOCKET, SO_ERROR, ref soErr, ref soLen) != 0 || soErr != 0) { Log.Result("BT", label, false, "SO_ERROR"); return IntPtr.Zero; }
-                Log.Result("BT", label, true, $"took {sw.ElapsedMilliseconds}ms");
+                var writable = new FdSet { fd_count = 1, fd_array0 = sock };
+                var except = new FdSet { fd_count = 1, fd_array0 = sock };
+                var timeout = new TimeVal
+                {
+                    tv_sec = ConnectTimeoutMs / 1000,
+                    tv_usec = (ConnectTimeoutMs % 1000) * 1000,
+                };
+                int selected = select(0, IntPtr.Zero, ref writable, ref except, ref timeout);
+                if (selected <= 0)
+                {
+                    Log.Result("BT", label, false, "select timeout/failed");
+                    return IntPtr.Zero;
+                }
+                int error = 0;
+                int errorLength = sizeof(int);
+                if (getsockopt(sock, SOL_SOCKET, SO_ERROR, ref error, ref errorLength) != 0 || error != 0)
+                {
+                    Log.Result("BT", label, false, "SO_ERROR");
+                    return IntPtr.Zero;
+                }
+                Log.Result("BT", label, true, $"took {watch.ElapsedMilliseconds}ms");
                 connected = RestoreBlocking(sock);
             }
         }
-        finally { Marshal.FreeHGlobal(saPtr); }
+        finally
+        {
+            Marshal.FreeHGlobal(addressPtr);
+        }
+
         if (connected) return sock;
         closesocket(sock);
         return IntPtr.Zero;
     }
 
-    private static string Wsa(int code)
+    private static string FormatWsa(int code)
     {
         var name = Log.DescribeWsaOrWin32(code);
         return name != null ? $"WSAErr={code}({name})" : $"WSAErr={code}";
@@ -253,17 +304,31 @@ public sealed class SppTransport : IPodTransport
 
     public void Send(ushort cmd, byte[] payload)
     {
-        var bytes = _codec.Encode(cmd, payload);
-        lock (_lock)
+        byte[] bytes;
+        lock (_codecLock) bytes = _codec.Encode(cmd, payload);
+        SendBytes(cmd, payload, bytes);
+    }
+
+    void ISequencedPodTransport.SendWithSequence(ushort cmd, byte[] payload, byte sequence)
+    {
+        byte[] bytes;
+        lock (_codecLock) bytes = _codec.Encode(cmd, payload, sequence);
+        SendBytes(cmd, payload, bytes);
+    }
+
+    private void SendBytes(ushort cmd, byte[]? payload, byte[] bytes)
+    {
+        lock (_socketLock)
         {
             if (_socket == IntPtr.Zero)
             {
                 Log.D("BT", $"Send cmd=0x{cmd:X4} failed: socket closed");
                 return;
             }
+
             int sent = send(_socket, bytes, bytes.Length, 0);
             if (sent < 0)
-                Log.Result("BT", $"Send cmd=0x{cmd:X4} ({bytes.Length}B)", false, Wsa(WSAGetLastError()));
+                Log.Result("BT", $"Send cmd=0x{cmd:X4} ({bytes.Length}B)", false, FormatWsa(WSAGetLastError()));
             else
                 Log.D("BT", $"Send cmd=0x{cmd:X4} payload={payload?.Length ?? 0}B -> {sent}B");
         }
@@ -271,41 +336,51 @@ public sealed class SppTransport : IPodTransport
 
     public void Poll(int timeoutMs)
     {
-        if (_socket == IntPtr.Zero) return;
-        var endTime = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        IntPtr sock;
+        lock (_socketLock) sock = _socket;
+        if (sock == IntPtr.Zero) return;
 
+        var endTime = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (DateTime.UtcNow < endTime)
         {
-            int got = recv(_socket, _recvBuf, _recvBuf.Length, 0);
-            if (got == 0) { Log.D("BT", "Poll: Remote closed connection (recv=0)"); OnDisconnected(); return; }
+            int got = recv(sock, _receiveChunk, _receiveChunk.Length, 0);
+            if (got == 0)
+            {
+                Log.D("BT", "Poll: remote closed connection (recv=0)");
+                OnDisconnected();
+                return;
+            }
             if (got < 0)
             {
-                int err = WSAGetLastError();
-                if (err == WSAETIMEDOUT || err == WSAEWOULDBLOCK) return;
-                Log.D("BT", $"Poll: recv error {Wsa(err)}, triggering disconnected");
+                int error = WSAGetLastError();
+                if (error == WSAETIMEDOUT || error == WSAEWOULDBLOCK) return;
+                Log.D("BT", $"Poll: recv error {FormatWsa(error)}, triggering disconnect");
                 OnDisconnected();
                 return;
             }
 
             Log.D("BT", $"Poll: recv {got}B");
-            for (int i = 0; i < got; i++)
+            var frames = new List<PodFrame>();
+            lock (_codecLock)
             {
-                _framer.Add(_recvBuf[i]);
-                while (_codec.TryDecode(_framer, out var frame))
-                {
-                    Log.D("BT", $"Poll: Decoded frame cmd=0x{frame.Cmd:X4} payload={frame.Payload.Length}B");
-                    FrameReceived?.Invoke(frame);
-                }
+                for (int i = 0; i < got; i++) _receiveBuffer.Add(_receiveChunk[i]);
+                while (_codec.TryDecode(_receiveBuffer, out var frame)) frames.Add(frame);
+            }
+
+            foreach (var frame in frames)
+            {
+                Log.D("BT", $"Poll: decoded frame cmd=0x{frame.Cmd:X4} seq={frame.Seq} payload={frame.Payload.Length}B");
+                TransportEvents.RaiseFrame(FrameReceived, frame, "BT");
             }
         }
     }
 
     private void OnDisconnected()
     {
-        Log.D("BT", "OnDisconnected: Link disconnected");
+        Log.D("BT", "OnDisconnected: link disconnected");
         IsConnected = false;
         CloseSockets();
-        Disconnected?.Invoke();
+        TransportEvents.RaiseDisconnected(Disconnected, "BT");
     }
 
     public void Close()

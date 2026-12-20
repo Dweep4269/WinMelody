@@ -28,6 +28,7 @@ internal static partial class Program
             CheckCapabilityPresentation();
             CheckNoStaleDataReferences(repoRoot);
             CheckSemanticVectors();
+            CheckProtocolVectors();
         }
         catch (Exception ex)
         {

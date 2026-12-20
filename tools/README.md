@@ -97,3 +97,12 @@ references and embedded resources.
 or captures) parsed through the internal `DeviceCatalog` seam for ANC index mapping, EQ
 preset mapping, app-version/colour merge filtering and order, game sound/mutual-exclusion
 flags, touch/key definitions, default-colour fallback, and lookup/fallback behaviour.
+
+`tools/catalog-check/ProtocolVectors.cs` and `ScriptedPodTransport.cs` add offline ticket 07
+stage 2 vectors for the shared OPOv1 0xAA link codec (varint lengths, control/FSN multi-frame
+split/reassembly, MTU fragments, coalesced/byte-fragmented streams, malformed/oversized
+resynchronisation, TLV endianness and response bit) and the transaction dispatcher (FIFO
+serialization, sequence matching, retries, timeout status `0x06`, stale responses, disconnect
+and reconnect cleanup, handler exception isolation) using a WinMelody-authored in-memory fake
+`IPodTransport`. All frames are synthetic and constructed from the documented layouts; no
+captures, decompiled bytes, logs, sockets or Bluetooth APIs are used.

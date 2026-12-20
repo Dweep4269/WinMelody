@@ -10,7 +10,7 @@ namespace BudsTrayApp.Core.Services;
 /// </summary>
 public static partial class OppoProtocol
 {
-    public static readonly Guid OppoSppUuid = new("0000079A-D102-11E1-9B23-00025B00A5A5");
+    public static readonly Guid OppoSppUuid = BudsTrayApp.Core.Protocol.OpoLinkIdentifiers.RfcommServiceUuid;
 
     public const byte Header = 0xAA;
     public const byte Seq = 0xF0;

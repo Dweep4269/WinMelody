@@ -6,7 +6,8 @@ using BudsTrayApp.Core.Transport.Windows;
 namespace BudsTrayApp.Core.Transport;
 
 /// <summary>
-/// Selects hardware transport implementation for the current platform.
+/// Selects the hardware transport for the current platform. <see cref="Override"/> remains the
+/// injection seam for offline replay and UI smoke checks.
 /// </summary>
 public static class TransportFactory
 {
@@ -28,7 +29,7 @@ public static class TransportFactory
             if (targetAddr == 0)
                 return new WindowsConnectionTransport();
 
-            var targetName = name ?? ("Earbuds " + targetAddr.ToString("X12"));
+            string targetName = string.IsNullOrEmpty(name) ? "Earbuds " + targetAddr.ToString("X12") : name;
             return new WindowsConnectionTransport(
                 () => [(targetAddr, targetName)],
                 () => [(targetAddr, targetName)],

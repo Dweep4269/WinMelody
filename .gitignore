@@ -20,6 +20,9 @@ sources/
 resources/
 OppoPodsManager-main/
 *.apk
+*.apkm
+*.apks
+*.xapk
 heymelody_images/melody_ui_img_capsule.*
 heymelody_images/melody_ui_img_capsule.png
 heymelody_images/melody_ui_img_capsule.webp

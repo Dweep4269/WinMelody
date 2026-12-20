@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>BudsTrayApp</AssemblyName>
+    <RootNamespace>BudsTrayApp</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Autofac.Extensions.DependencyInjection" Version="10.0.0" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="Humanizer.Core" Version="2.14.1" />
+    <PackageReference Include="Markdig.Wpf" Version="0.5.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.9" />
+    <PackageReference Include="Serilog.Extensions.Hosting" Version="10.0.0" />
+    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="OppoPodsManager-main\**" />
+    <None Remove="OppoPodsManager-main\**" />
+    <EmbeddedResource Remove="OppoPodsManager-main\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Data\DeviceModels.json" LogicalName="BudsTrayApp.Data.DeviceModels.json" />
+    <EmbeddedResource Include="Data\EqModeNames.json" LogicalName="BudsTrayApp.Data.EqModeNames.json" />
+    <EmbeddedResource Include="Data\EqModeNames.en.json" LogicalName="BudsTrayApp.Data.EqModeNames.en.json" />
+    <EmbeddedResource Include="Data\EqModeNames.de.json" LogicalName="BudsTrayApp.Data.EqModeNames.de.json" />
+    <EmbeddedResource Include="Data\EqModeNames.ru.json" LogicalName="BudsTrayApp.Data.EqModeNames.ru.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\placeholder_earbuds.png" />
+  </ItemGroup>
+</Project>

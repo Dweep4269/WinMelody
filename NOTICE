@@ -1,0 +1,45 @@
+WinMelody
+=========
+
+WinMelody is a modified, ported derivative of OppoPodsManager.
+
+Upstream project
+----------------
+OppoPodsManager
+  https://github.com/Zhaoyi-ya/OppoPodsManager
+  Copyright (C) 2026 Zhaoyi-ya
+  Licensed under the GNU General Public License, version 3 (GPL-3.0).
+
+What is derived from OppoPodsManager
+------------------------------------
+- Core/ (Bluetooth transport, framing/transport helpers, protocol services,
+  device-profile loading, models and related services) is ported and adapted
+  from OppoPodsManager.
+- Data/DeviceModels.json and Data/EqModeNames*.json derive from
+  OppoPodsManager's device and EQ data files.
+- WinMelody's modifications include porting the backend to WPF/.NET 8 for
+  Windows 11, a new tray-companion UI (UI/, MainWindow, HoverWindow,
+  ToastWindow), a bundled original placeholder image, and project and agent
+  documentation.
+
+Because these ported components remain in the repository, WinMelody as a
+whole is distributed under GPL-3.0. The full licence text, including the
+upstream copyright notice, is in the LICENSE file at the repository root.
+
+What is NOT included or distributed
+------------------------------------
+- The OppoPodsManager source snapshot is not part of this repository.
+- The HeyMelody (com.heytap.headset) APK, decompiled Java sources, extracted
+  resources and official artwork packages are proprietary third-party
+  material and are not distributed in this repository.
+- Research notes, HCI captures and generated asset caches are not tracked.
+
+Planned licence transition
+--------------------------
+WinMelody intends to replace the ported Core/ and Data/ files with an
+independently reconstructed backend and device database. GPL-3.0 continues
+to apply until every GPL-derived code and data file has been removed or
+independently reconstructed; commits that already contain ported material
+remain under GPL-3.0. See docs/adr/0001-backend-provenance-and-licence-transition.md.
+
+This NOTICE is an engineering record, not legal advice.

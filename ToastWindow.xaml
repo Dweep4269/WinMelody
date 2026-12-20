@@ -1,0 +1,58 @@
+<Window x:Class="BudsTrayApp.ToastWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Buds Notification" Height="100" Width="260"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize">
+    
+    <Border Background="#E6202020" BorderBrush="#33FFFFFF" BorderThickness="1.5" CornerRadius="10" Padding="14,10">
+        <Grid>
+            <!-- Normal Connected Panel -->
+            <Grid x:Name="ConnectedPanel" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Image x:Name="BudsImage" 
+                       Grid.Column="0" 
+                       Width="50" 
+                       Height="50" 
+                       Stretch="Uniform" 
+                       RenderOptions.BitmapScalingMode="HighQuality"
+                       Margin="0,0,12,0" 
+                       VerticalAlignment="Center">
+                    <Image.Effect>
+                        <DropShadowEffect BlurRadius="8" ShadowDepth="2" Opacity="0.3" Color="Black"/>
+                    </Image.Effect>
+                </Image>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="TitleText" Text="OnePlus Buds 3" Foreground="#88FFFFFF" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,2"/>
+                    <TextBlock Text="⚡ Connected" Foreground="#FF0F9F59" FontSize="14" FontWeight="Bold" Margin="0,0,0,6"/>
+                    <UniformGrid Columns="3">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                            <TextBlock Text="L:" Foreground="#88FFFFFF" FontSize="11" Margin="0,0,2,0"/>
+                            <TextBlock x:Name="LText" Text="100%" Foreground="White" FontSize="11" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <TextBlock Text="C:" Foreground="#88FFFFFF" FontSize="11" Margin="0,0,2,0"/>
+                            <TextBlock x:Name="CText" Text="40%" Foreground="White" FontSize="11" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <TextBlock Text="R:" Foreground="#88FFFFFF" FontSize="11" Margin="0,0,2,0"/>
+                            <TextBlock x:Name="RText" Text="100%" Foreground="White" FontSize="11" FontWeight="SemiBold"/>
+                        </StackPanel>
+                    </UniformGrid>
+                </StackPanel>
+            </Grid>
+
+            <!-- Disconnected Panel -->
+            <StackPanel x:Name="DisconnectedPanel" Visibility="Collapsed" VerticalAlignment="Center">
+                <TextBlock Text="OnePlus Buds" Foreground="#88FFFFFF" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <TextBlock Text="❌ Disconnected" Foreground="#FFDC3545" FontSize="16" FontWeight="Bold" Margin="0,0,0,4"/>
+                <TextBlock Text="Connection was dropped." Foreground="#88FFFFFF" FontSize="11"/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

@@ -10,7 +10,7 @@ embedded whitelist and EQ label resources; it is not a verbatim copy of any upst
 | Path | Purpose |
 | --- | --- |
 | `tools/build_device_catalog.py` | Reproducible generator: local decrypted whitelist + local apktool decode → normalised `Data/device-catalog.json`. Python 3.9+ standard library only. |
-| `tools/catalog-check/` | Offline .NET check harness (no test packages): validates the committed catalog and its loading through `DeviceProfileLoader`. |
+| `tools/catalog-check/` | Offline .NET check harness (no test packages): validates the committed catalog, its loading through `DeviceProfileLoader` for all 114 models, and synthetic loader semantic vectors. |
 | `Data/device-catalog.json` | Committed normalised catalog, embedded as `BudsTrayApp.Data.device-catalog.json`. |
 
 ## Regenerating the catalog (local primary sources only)
@@ -87,7 +87,13 @@ dotnet run --project tools\catalog-check\CatalogCheck.csproj
 
 The check harness validates provenance/schema, counts (114 models; 57 OPPO / 31 OnePlus /
 26 realme; 41 EQ labels), the 25 dropped Data-only IDs, `defaultColor` IDs, all 114 models
-loading through `DeviceProfileLoader` with capability parity, the full OnePlus Buds 3
+loading through `DeviceProfileLoader` with capability parity (including touch controls,
+key-function gating, game-sound mutex flags and EQ fallback), the full OnePlus Buds 3
 (`063C14`) ANC/EQ/spatial/touch profile, EQ override models (`063010`, `063410`, `06F010`,
 `06E010`), added models (`067852`, `06F450`), and the absence of legacy `Data/*.json`
 references and embedded resources.
+
+`tools/catalog-check/SemanticVectors.cs` adds synthetic catalog inputs (no proprietary data
+or captures) parsed through the internal `DeviceCatalog` seam for ANC index mapping, EQ
+preset mapping, app-version/colour merge filtering and order, game sound/mutual-exclusion
+flags, touch/key definitions, default-colour fallback, and lookup/fallback behaviour.

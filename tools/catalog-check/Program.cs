@@ -9,7 +9,7 @@ namespace CatalogCheck;
 /// Focused offline checks for WinMelody's normalised device catalog (ticket 12).
 /// Run with: dotnet run --project tools/catalog-check/CatalogCheck.csproj
 /// </summary>
-internal static class Program
+internal static partial class Program
 {
     private static int _checks;
     private static int _failures;
@@ -27,6 +27,7 @@ internal static class Program
             CheckAddedAndFallbackModels();
             CheckCapabilityPresentation();
             CheckNoStaleDataReferences(repoRoot);
+            CheckSemanticVectors();
         }
         catch (Exception ex)
         {
@@ -158,8 +159,10 @@ internal static class Program
             Eq(caps.SupportSpp, supportSpp, $"{id} SupportSpp");
             Eq(caps.ProtocolType, protocolType, $"{id} ProtocolType");
             Eq(caps.IsSupported, supportSpp && protocolType != 0, $"{id} IsSupported");
-            if (m.TryGetProperty("defaultColor", out var dc))
-                Eq(caps.ColorId, dc.GetInt32().ToString(), $"{id} default ColorId");
+            var expectedColor = m.TryGetProperty("defaultColor", out var dc)
+                ? dc.GetInt32().ToString()
+                : "3";
+            Eq(caps.ColorId, expectedColor, $"{id} ColorId/defaultColor fallback");
         }
         Eq(brandCounts["OPPO"], 57, "loader OPPO count");
         Eq(brandCounts["OnePlus"], 31, "loader OnePlus count");
@@ -199,6 +202,20 @@ internal static class Program
                 : "";
             Eq(string.Join(",", caps.SpatialTypes), spatial, $"{id} SpatialTypes parity");
 
+            var expectedTouch = new List<string>();
+            if (m.TryGetProperty("touchControls", out var touchControls) && touchControls.ValueKind == JsonValueKind.Object)
+                foreach (var group in new[] { "media", "call", "music", "lists" })
+                    if (touchControls.TryGetProperty(group, out var items) && items.ValueKind == JsonValueKind.Array)
+                        foreach (var item in items.EnumerateArray())
+                            expectedTouch.Add($"{group}:{JsonInt(item, "action")}:{JsonInt(item, "support")}:{JsonInt(item, "ear")}");
+            Eq(string.Join(",", caps.TouchControls.Select(t => $"{t.Group}:{t.Action}:{t.Support}:{t.Ear}")),
+                string.Join(",", expectedTouch), $"{id} touch controls parity");
+            Eq(caps.HasTouchControls, expectedTouch.Count > 0, $"{id} HasTouchControls parity");
+            bool hasKeyDefinitions = touchControls.ValueKind == JsonValueKind.Object
+                && ((touchControls.TryGetProperty("media", out var mediaItems) && mediaItems.ValueKind == JsonValueKind.Array && mediaItems.GetArrayLength() > 0)
+                    || (touchControls.TryGetProperty("call", out var callItems) && callItems.ValueKind == JsonValueKind.Array && callItems.GetArrayLength() > 0));
+            Eq(caps.HasKeyFunction, hasKeyDefinitions, $"{id} HasKeyFunction parity");
+
             var dual = hasCaps && func.TryGetProperty("multiDevicesConnect", out var mdc) && mdc.GetInt32() >= 1;
             if (!dual && m.TryGetProperty("multiConnect", out var mc)
                 && mc.TryGetProperty("functions", out var fn) && fn.GetArrayLength() > 0)
@@ -208,6 +225,7 @@ internal static class Program
             var presetCount = m.TryGetProperty("equalizerPresets", out var presets) ? presets.GetArrayLength() : 0;
             Eq(caps.EqNames.Count, presetCount == 0 ? 1 : presetCount, $"{id} EQ preset count parity");
             Eq(caps.EqPresets.Count, presetCount == 0 ? 1 : presetCount, $"{id} EqPresets count parity");
+            Eq(caps.HasEqPresets, presetCount > 0, $"{id} HasEqPresets parity");
             if (presetCount == 0)
                 Eq(caps.EqNames.GetValueOrDefault((byte)0), "Default", $"{id} default EQ fallback");
             else
@@ -238,7 +256,30 @@ internal static class Program
             Eq(caps.HasGameSound, hasGameSound, $"{id} HasGameSound parity");
             Eq(caps.GameSoundType, gameSoundType, $"{id} GameSoundType parity");
             Eq(string.Join(",", caps.GameSoundMutexes.OrderBy(v => v)), string.Join(",", mutexes.OrderBy(v => v)), $"{id} GameSoundMutexes parity");
+            Eq(caps.GameSoundMutexEq, mutexes.Contains(1) || mutexes.Contains(3), $"{id} GameSoundMutexEq parity");
+            Eq(caps.GameSoundMutexSpatial, mutexes.Contains(2), $"{id} GameSoundMutexSpatial parity");
+            Eq(caps.HasGameMode, hasGameSound || (hasCaps && LegacyGameModeFlag(func)), $"{id} HasGameMode parity");
         }
+    }
+
+    private static int JsonInt(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Number
+            ? value.GetInt32()
+            : 0;
+
+    private static bool LegacyGameModeFlag(JsonElement capabilities)
+    {
+        if (capabilities.TryGetProperty("gameModeList", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            bool any = false;
+            foreach (var item in list.EnumerateArray())
+            {
+                any = true;
+                if (JsonInt(item, "gameMode") == 1) return true;
+            }
+            if (any) return false;
+        }
+        return JsonInt(capabilities, "gameMode") == 1;
     }
 
     private static bool FlagOn(JsonElement func, string key) =>

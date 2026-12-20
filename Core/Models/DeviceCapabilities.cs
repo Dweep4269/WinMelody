@@ -54,6 +54,8 @@ public class DeviceCapabilities
     public bool HasKeyFunction { get; set; }
     /// <summary>Catalog touchControls metadata (media/call/music/lists gestures) is present for this model.</summary>
     public bool HasTouchControls { get; set; }
+    /// <summary>Per-gesture catalog definitions transcribed from <c>touchControls</c>.</summary>
+    public List<TouchControlDefinition> TouchControls { get; set; } = new();
     public bool HasClickTakePic { get; set; }
     public bool HasZenMode { get; set; }
     public bool HasEarScan { get; set; }

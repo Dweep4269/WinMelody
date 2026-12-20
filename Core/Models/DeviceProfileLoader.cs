@@ -8,96 +8,71 @@ using System.Text.Json;
 namespace BudsTrayApp.Core.Models;
 
 /// <summary>
-/// Loads device profiles and capabilities from embedded JSON resources.
+/// Loads device profiles and capabilities from the embedded WinMelody normalised
+/// device catalog (Data/device-catalog.json). EQ preset labels are already resolved
+/// into each preset from the catalog's 16.9.0 label table.
 /// </summary>
 public static class DeviceProfileLoader
 {
-    private static readonly List<JsonElement> _deviceModels = LoadDeviceModels();
-    private static readonly Dictionary<string, string> _eqModeNames = LoadEqNameMap();
-    private static readonly Dictionary<string, string> _eqEnModeNames = LoadEqEnNameMap();
-    private static readonly Dictionary<string, JsonElement> _modelsById = BuildIdIndex(_deviceModels);
+    private const string CatalogResourceName = "BudsTrayApp.Data.device-catalog.json";
 
-    public static string LocalizedEqName(string canonicalName)
+    private sealed class CatalogData
     {
-        if (_eqEnModeNames.TryGetValue(canonicalName, out var en) && !string.IsNullOrEmpty(en))
-            return en;
-        return canonicalName;
+        public List<JsonElement> Models { get; init; } = new();
+        public Dictionary<string, JsonElement> ById { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+        public string EqDefaultLabel { get; init; } = "Default";
     }
+
+    private static readonly CatalogData _catalog = LoadCatalog();
+
+    /// <summary>
+    /// EQ labels are English-only in the 16.9.0 catalog; localised label tables are not bundled,
+    /// so this returns the canonical (English) name as the fallback.
+    /// </summary>
+    public static string LocalizedEqName(string canonicalName) => canonicalName;
 
     private static Dictionary<string, JsonElement> BuildIdIndex(List<JsonElement> models)
     {
         var map = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in models)
         {
-            if (!(e.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String)) continue;
+            if (!(e.TryGetProperty("productId", out var idEl) && idEl.ValueKind == JsonValueKind.String)) continue;
             var id = idEl.GetString();
             if (string.IsNullOrEmpty(id)) continue;
-            bool hasFunc = e.TryGetProperty("function", out _);
-            if (map.TryGetValue(id, out var prev) && prev.TryGetProperty("function", out _) && !hasFunc)
-                continue;
             map[id] = e;
         }
         return map;
     }
 
-    private static List<JsonElement> LoadDeviceModels()
+    private static CatalogData LoadCatalog()
     {
         try
         {
             var asm = Assembly.GetExecutingAssembly();
-            using var stream = asm.GetManifestResourceStream("BudsTrayApp.Data.DeviceModels.json");
-            if (stream == null) return new List<JsonElement>();
+            using var stream = asm.GetManifestResourceStream(CatalogResourceName);
+            if (stream == null) return new CatalogData();
             using var reader = new StreamReader(stream);
             var doc = JsonDocument.Parse(reader.ReadToEnd());
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object
-                || !root.TryGetProperty("whiteList", out var wl)
-                || wl.ValueKind != JsonValueKind.Array)
-                return new List<JsonElement>();
-            var list = wl.EnumerateArray().ToList();
+                || !root.TryGetProperty("models", out var models)
+                || models.ValueKind != JsonValueKind.Array)
+                return new CatalogData();
+            var list = models.EnumerateArray().ToList();
             list.Sort((a, b) =>
             {
                 var na = EntryName(a) ?? "";
                 var nb = EntryName(b) ?? "";
                 return nb.Length.CompareTo(na.Length);
             });
-            return list;
+            var eqDefault = "Default";
+            if (root.TryGetProperty("eqLabels", out var eq) && eq.ValueKind == JsonValueKind.Object
+                && eq.TryGetProperty("default", out var def) && def.ValueKind == JsonValueKind.String
+                && !string.IsNullOrEmpty(def.GetString()))
+                eqDefault = def.GetString()!;
+            return new CatalogData { Models = list, ById = BuildIdIndex(list), EqDefaultLabel = eqDefault };
         }
-        catch { return new List<JsonElement>(); }
-    }
-
-    private static Dictionary<string, string> LoadEqNameMap()
-    {
-        try
-        {
-            var asm = Assembly.GetExecutingAssembly();
-            using var stream = asm.GetManifestResourceStream("BudsTrayApp.Data.EqModeNames.json");
-            if (stream == null) return new Dictionary<string, string>();
-            using var reader = new StreamReader(stream);
-            var doc = JsonDocument.Parse(reader.ReadToEnd());
-            var map = new Dictionary<string, string>();
-            foreach (var kv in doc.RootElement.GetProperty("mapping").EnumerateObject())
-                map[kv.Name] = kv.Value.GetString() ?? "";
-            return map;
-        }
-        catch { return new Dictionary<string, string>(); }
-    }
-
-    private static Dictionary<string, string> LoadEqEnNameMap()
-    {
-        try
-        {
-            var asm = Assembly.GetExecutingAssembly();
-            using var stream = asm.GetManifestResourceStream("BudsTrayApp.Data.EqModeNames.en.json");
-            if (stream == null) return new Dictionary<string, string>();
-            using var reader = new StreamReader(stream);
-            var doc = JsonDocument.Parse(reader.ReadToEnd());
-            var map = new Dictionary<string, string>();
-            foreach (var kv in doc.RootElement.GetProperty("mapping").EnumerateObject())
-                map[kv.Name] = kv.Value.GetString() ?? "";
-            return map;
-        }
-        catch { return new Dictionary<string, string>(); }
+        catch { return new CatalogData(); }
     }
 
     public static DeviceCapabilities Detect(string? deviceName)
@@ -117,10 +92,10 @@ public static class DeviceProfileLoader
     private static DeviceCapabilities? MatchWithFunctionPref(Func<JsonElement, bool> predicate, string deviceName)
     {
         JsonElement? fallback = null;
-        foreach (var entry in _deviceModels)
+        foreach (var entry in _catalog.Models)
         {
             if (!predicate(entry)) continue;
-            if (entry.TryGetProperty("function", out _))
+            if (entry.TryGetProperty("capabilities", out _))
                 return FromJson(entry, deviceName);
             fallback ??= entry;
         }
@@ -137,7 +112,7 @@ public static class DeviceProfileLoader
     public static DeviceCapabilities? DetectById(string productId, string? deviceName = null)
     {
         if (string.IsNullOrWhiteSpace(productId)) return null;
-        return _modelsById.TryGetValue(productId, out var entry)
+        return _catalog.ById.TryGetValue(productId, out var entry)
             ? FromJson(entry, deviceName ?? EntryName(entry) ?? productId)
             : null;
     }
@@ -145,7 +120,7 @@ public static class DeviceProfileLoader
     public static List<string> GetModelNames()
     {
         var names = new List<string>();
-        foreach (var entry in _deviceModels)
+        foreach (var entry in _catalog.Models)
         {
             var name = EntryName(entry);
             if (!string.IsNullOrEmpty(name) && !names.Contains(name))
@@ -190,15 +165,25 @@ public static class DeviceProfileLoader
     private static DeviceCapabilities FromJson(JsonElement entry, string deviceName)
     {
         var name = EntryName(entry) ?? deviceName;
-        var id = entry.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String
+        var id = entry.TryGetProperty("productId", out var idEl) && idEl.ValueKind == JsonValueKind.String
                  ? idEl.GetString() ?? "" : "";
+        var brand = entry.TryGetProperty("brand", out var brandEl) && brandEl.ValueKind == JsonValueKind.String
+                    ? brandEl.GetString() ?? "" : "";
+        var uuid = entry.TryGetProperty("sppServiceUuid", out var uuidEl) && uuidEl.ValueKind == JsonValueKind.String
+                   ? uuidEl.GetString() ?? "" : "";
         var color = "3";
         if (entry.TryGetProperty("defaultColor", out var dc) && dc.ValueKind == JsonValueKind.Number)
             color = dc.GetInt32().ToString();
-        else if (entry.TryGetProperty("color", out var c) && c.ValueKind == JsonValueKind.Number)
-            color = c.GetInt32().ToString();
 
-        var caps = new DeviceCapabilities { DeviceName = deviceName, ModelName = name, ModelId = id, ColorId = color };
+        var caps = new DeviceCapabilities
+        {
+            DeviceName = deviceName,
+            ModelName = name,
+            ModelId = id,
+            Brand = brand,
+            SppServiceUuid = uuid,
+            ColorId = color,
+        };
 
         if (entry.TryGetProperty("protocolType", out var pt) && pt.ValueKind == JsonValueKind.Number)
             caps.ProtocolType = pt.GetInt32();
@@ -206,7 +191,7 @@ public static class DeviceProfileLoader
             caps.SupportSpp = sp.GetBoolean();
         caps.IsSupported = caps.SupportSpp && caps.ProtocolType != 0;
 
-        if (!entry.TryGetProperty("function", out var func)) return caps;
+        if (!entry.TryGetProperty("capabilities", out var func) || func.ValueKind != JsonValueKind.Object) return caps;
 
         if (func.TryGetProperty("spatialTypes", out var st) && st.ValueKind == JsonValueKind.Array)
         {
@@ -223,12 +208,13 @@ public static class DeviceProfileLoader
             caps.HasDualDevice = caps.MultiDevicesConnect >= 1;
             caps.HasMultiConnectManage = caps.IsMultiConnectV2;
         }
-        else if (func.TryGetProperty("multiConnectFunctions", out var mcf) && mcf.ValueKind == JsonValueKind.Array
+        else if (entry.TryGetProperty("multiConnect", out var mc) && mc.ValueKind == JsonValueKind.Object
+                 && mc.TryGetProperty("functions", out var mcf) && mcf.ValueKind == JsonValueKind.Array
                  && mcf.GetArrayLength() > 0)
         {
             caps.HasDualDevice = true;
             foreach (var fn in mcf.EnumerateArray())
-                if (fn.TryGetProperty("functionType", out var ft) && ft.ValueKind == JsonValueKind.String
+                if (fn.TryGetProperty("type", out var ft) && ft.ValueKind == JsonValueKind.String
                     && ft.GetString() == "unpairDevice")
                 {
                     caps.HasMultiConnectManage = true;
@@ -282,43 +268,46 @@ public static class DeviceProfileLoader
         if (caps.HasGameMode)
             caps.GameModeFeatureId = 0x06;
 
-        if (func.TryGetProperty("gameSoundList", out var gsl) && gsl.ValueKind == JsonValueKind.Array)
+        if (entry.TryGetProperty("gameSound", out var gs) && gs.ValueKind == JsonValueKind.Object)
         {
-            foreach (var item in gsl.EnumerateArray())
+            if (gs.TryGetProperty("types", out var gsl) && gsl.ValueKind == JsonValueKind.Array)
             {
-                if (item.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.Number)
+                foreach (var item in gsl.EnumerateArray())
                 {
-                    int tv = t.GetInt32();
-                    if (tv != 0)
+                    if (item.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.Number)
                     {
-                        caps.HasGameSound = true;
-                        caps.HasGameMode = true;
-                        caps.GameModeFeatureId = 0x28;
-                        caps.GameSoundType = (byte)tv;
-                        break;
+                        int tv = t.GetInt32();
+                        if (tv != 0)
+                        {
+                            caps.HasGameSound = true;
+                            caps.HasGameMode = true;
+                            caps.GameModeFeatureId = 0x28;
+                            caps.GameSoundType = (byte)tv;
+                            break;
+                        }
                     }
                 }
             }
+
+            if (gs.TryGetProperty("mutexes", out var gsm) && gsm.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var m in gsm.EnumerateArray())
+                    if (m.ValueKind == JsonValueKind.Number)
+                        caps.GameSoundMutexes.Add(m.GetInt32());
+            }
         }
 
-        if (func.TryGetProperty("gameSoundMutexes", out var gsm) && gsm.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var m in gsm.EnumerateArray())
-                if (m.ValueKind == JsonValueKind.Number)
-                    caps.GameSoundMutexes.Add(m.GetInt32());
-        }
-
-        if (func.TryGetProperty("noiseReductionMode", out var nrm))
+        if (entry.TryGetProperty("noiseControlModes", out var nrm) && nrm.ValueKind == JsonValueKind.Array)
         {
             foreach (var mode in nrm.EnumerateArray())
-                if (mode.TryGetProperty("childrenMode", out _))
+                if (mode.TryGetProperty("subModes", out _))
                     caps.HasAdaptiveAnc = true;
 
             BuildAncOptions(nrm, caps);
 
             bool hasChildren = false;
             foreach (var mode in nrm.EnumerateArray())
-                if (mode.TryGetProperty("childrenMode", out _)) hasChildren = true;
+                if (mode.TryGetProperty("subModes", out _)) hasChildren = true;
             if (!hasChildren)
             {
                 foreach (var mode in nrm.EnumerateArray())
@@ -329,32 +318,24 @@ public static class DeviceProfileLoader
         }
 
         var eqMap = new Dictionary<byte, string>();
-        LoadEqModes(func, "equalizerMode", eqMap);
-        LoadEqModes(func, "equalizerModeCompat", eqMap);
-        LoadEqModes(func, "equalizerModeByVersion", eqMap);
-        if (eqMap.Count == 0) eqMap[0] = "Default";
+        if (entry.TryGetProperty("equalizerPresets", out var presets) && presets.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var mode in presets.EnumerateArray())
+            {
+                if (!mode.TryGetProperty("protocolIndex", out var pi) || pi.ValueKind != JsonValueKind.Number) continue;
+                byte idx = pi.GetByte();
+                string displayName = $"Preset {idx}";
+                if (mode.TryGetProperty("label", out var lbl) && lbl.ValueKind == JsonValueKind.String)
+                {
+                    var label = lbl.GetString();
+                    if (!string.IsNullOrEmpty(label)) displayName = label!;
+                }
+                if (!eqMap.ContainsKey(idx)) eqMap[idx] = displayName;
+            }
+        }
+        if (eqMap.Count == 0) eqMap[0] = _catalog.EqDefaultLabel;
         ApplyEqNames(caps, eqMap);
         return caps;
-    }
-
-    private static void LoadEqModes(JsonElement func, string key, Dictionary<byte, string> eqMap)
-    {
-        if (!func.TryGetProperty(key, out var modes)) return;
-        foreach (var mode in modes.EnumerateArray())
-        {
-            if (!mode.TryGetProperty("protocolIndex", out var pi)) continue;
-            byte idx = pi.GetByte();
-            string displayName = $"Preset {idx}";
-            if (mode.TryGetProperty("modeType", out var mt))
-            {
-                string mtStr = mt.GetInt32().ToString();
-                if (_eqEnModeNames.TryGetValue(mtStr, out var enName) && !string.IsNullOrEmpty(enName))
-                    displayName = enName;
-                else if (_eqModeNames.TryGetValue(mtStr, out var n))
-                    displayName = n;
-            }
-            if (!eqMap.ContainsKey(idx)) eqMap[idx] = displayName;
-        }
     }
 
     private static bool FunctionGameModeSupported(JsonElement func)
@@ -393,7 +374,7 @@ public static class DeviceProfileLoader
         7 => "Smart",
         8 => "Medium",
         10 => "Adaptive",
-        _ => "Mode" + type
+        _ => "Mode" + type,
     };
 
     public static string AncLabel(string key) => key switch
@@ -406,7 +387,7 @@ public static class DeviceProfileLoader
         "Light" => "Mild",
         "Medium" => "Moderate",
         "Deep" => "Max",
-        _ => key
+        _ => key,
     };
 
     private static int MainRank(string key) => key switch
@@ -415,7 +396,7 @@ public static class DeviceProfileLoader
         "Transparency" => 1,
         "Adaptive" => 2,
         "Off" => 99,
-        _ => 50
+        _ => 50,
     };
 
     private static void BuildAncOptions(JsonElement nrm, DeviceCapabilities caps)
@@ -431,7 +412,7 @@ public static class DeviceProfileLoader
             string key = ModeKey(type);
             byte ownIdx = entry.TryGetProperty("protocolIndex", out var pi) ? pi.GetByte() : (byte)0;
 
-            var hasChildren = entry.TryGetProperty("childrenMode", out var children)
+            var hasChildren = entry.TryGetProperty("subModes", out var children)
                               && children.ValueKind == JsonValueKind.Array;
 
             var childOpts = new List<AncOption>();
@@ -471,8 +452,7 @@ public static class DeviceProfileLoader
         }
 
         options.Sort((a, b) => MainRank(a.Key).CompareTo(MainRank(b.Key)));
-        foreach (var o in options)
-            o.Children.Sort((a, b) => MainRank(a.Key).CompareTo(MainRank(b.Key)));
+        foreach (var o in options) o.Children.Sort((a, b) => MainRank(a.Key).CompareTo(MainRank(b.Key)));
         caps.AncOptions = options;
     }
 

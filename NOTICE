@@ -15,32 +15,45 @@ What is derived from OppoPodsManager
 - Core/ (Bluetooth transport, framing/transport helpers, protocol services,
   device-profile loading, models and related services) is ported and adapted
   from OppoPodsManager.
-- Data/DeviceModels.json and Data/EqModeNames*.json derive from
-  OppoPodsManager's device and EQ data files.
 - WinMelody's modifications include porting the backend to WPF/.NET 8 for
   Windows 11, a new tray-companion UI (UI/, MainWindow, HoverWindow,
-  ToastWindow), a bundled original placeholder image, and project and agent
+  ToastWindow), a bundled original placeholder image, the normalised device
+  catalog and generator under Data/ and tools/, and project and agent
   documentation.
 
 Because these ported components remain in the repository, WinMelody as a
 whole is distributed under GPL-3.0. The full licence text, including the
 upstream copyright notice, is in the LICENSE file at the repository root.
 
+WinMelody device catalog (not derived from OppoPodsManager)
+-----------------------------------------------------------
+- Data/device-catalog.json is WinMelody's own normalised, transformed catalog
+  (114 models: 57 OPPO, 31 OnePlus, 26 realme, plus 41 English EQ mode labels
+  and provenance metadata) derived from the official com.oplus.melody 16.9.0
+  embedded whitelist and EQ label resources (DisplayContentUtils.d). It was
+  produced by tools/build_device_catalog.py from local primary-source files
+  and is not copied from OppoPodsManager. Raw decrypted whitelist dumps,
+  apktool decodes and APK/APKM bundles are not committed.
+- The earlier Data/DeviceModels.json and Data/EqModeNames*.json files derived
+  from OppoPodsManager were retired by ticket 12.
+
 What is NOT included or distributed
 ------------------------------------
 - The OppoPodsManager source snapshot is not part of this repository.
-- The HeyMelody (com.heytap.headset) APK, decompiled Java sources, extracted
-  resources and official artwork packages are proprietary third-party
-  material and are not distributed in this repository.
+- The HeyMelody / com.heytap.headset and com.oplus.melody APKs, Realme Link
+  APKs, decompiled Java sources, decoded resources, raw decrypted whitelist
+  JSON, extracted artwork packages and other proprietary third-party material
+  are not distributed in this repository.
 - Raw HCI captures, logs and generated asset caches are not tracked; sanitised
   research reports are tracked publicly once their ticket resolves.
 
 Planned licence transition
 --------------------------
-WinMelody intends to replace the ported Core/ and Data/ files with an
-independently reconstructed backend and device database. GPL-3.0 continues
-to apply until every GPL-derived code and data file has been removed or
-independently reconstructed; commits that already contain ported material
-remain under GPL-3.0. See docs/adr/0001-backend-provenance-and-licence-transition.md.
+The device catalog (Data/) has been replaced by WinMelody's own normalised
+catalog derived from primary-source metadata. The ported Core/ backend remains
+GPL-derived, so GPL-3.0 continues to apply until every GPL-derived code file
+has been replaced by an independently reconstructed implementation. Commits
+that already contain ported material remain under GPL-3.0. See
+docs/adr/0001-backend-provenance-and-licence-transition.md.
 
 This NOTICE is an engineering record, not legal advice.

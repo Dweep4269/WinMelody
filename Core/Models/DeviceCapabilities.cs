@@ -16,13 +16,16 @@ public sealed class AncOption
 }
 
 /// <summary>
-/// Device capabilities model dynamically loaded from DeviceModels.json and refined by live probe.
+/// Device capabilities model dynamically loaded from the normalised device catalog
+/// (Data/device-catalog.json) and refined by live probe.
 /// </summary>
 public class DeviceCapabilities
 {
     public string DeviceName { get; set; } = "";
     public string ModelName { get; set; } = "Unknown";
     public string ModelId { get; set; } = "";
+    public string Brand { get; set; } = "";
+    public string SppServiceUuid { get; set; } = "";
     public string ColorId { get; set; } = "3";
     public int ProtocolType { get; set; } = 1;
     public bool SupportSpp { get; set; } = true;

@@ -36,9 +36,8 @@ public static string FormatProductId(int modelId) {
 
 ### 2.3 Color ID Extraction & Fallback Strategy
 1. **Bluetooth SPP Payload**: Upon connection, the earbud returns a `DeviceInfo` status payload containing `mColorId` (`deviceInfo.getColorId()`).
-2. **Device Catalog Mapping (`DeviceModels.json`)**:
-   * Master database: `DeviceModels.json` (Table: `whiteList`).
-   * Each entry contains `id` (PID), `name` (e.g. `"OnePlus Buds 3"`), `brand` (`"OnePlus"`), and `defaultColor` (`0` or `1`).
+2. **Device Catalog Mapping (`Data/device-catalog.json`)**:
+   * WinMelody's normalised catalog (derived from the official `com.oplus.melody` 16.9.0 metadata; see `tools/README.md`) lists 114 models under `models[]` with `productId` (PID), `name` (e.g. `"OnePlus Buds 3"`), `brand` (`"OnePlus"`) and an optional `defaultColor` fallback (present on 9 models; `063C14` has none, so an unknown colour stays `-1` until the earbud reports it).
 3. **Color Mapping Matrix for OnePlus Buds 3 (`063C14`)**:
    * `color: "3"` $\rightarrow$ **Metallic Blue** (User's model)
    * `color: "2"` $\rightarrow$ **Splendid Silver**
@@ -158,7 +157,7 @@ downloader.download_full_earbud_package(
    * Read Bluetooth LE Advertisements or SPP Manufacturer Data to get 24-bit Model ID integer.
    * Convert to Product ID hex string (e.g. `063C14`) and Color ID byte.
 2. **Metadata Lookup**:
-   * Parse local `DeviceModels.json` to get earbud name (`"OnePlus Buds 3"`), brand (`"OnePlus"`), supported features (`noiseReductionMode`, `equalizer`, `spatialAudio`).
+   * Parse local `Data/device-catalog.json` to get earbud name (`"OnePlus Buds 3"`), brand (`"OnePlus"`) and supported features/capabilities (`capabilities`, `noiseControlModes`, `equalizerPresets`, `touchControls`, `gameSound`, `multiConnect`).
 3. **Asset Resolution Pipeline**:
    * Check local cache directory (`%APPDATA%/YourAppName/assets/<productId>_<color>/`).
    * If assets are missing, invoke `heymelody_downloader.py` or native C# API client to download and extract the ZIP assets.

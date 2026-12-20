@@ -24,13 +24,12 @@
     <Compile Remove="OppoPodsManager-main\**" />
     <None Remove="OppoPodsManager-main\**" />
     <EmbeddedResource Remove="OppoPodsManager-main\**" />
+    <Compile Remove="tools\**" />
+    <None Remove="tools\**" />
+    <EmbeddedResource Remove="tools\**" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Data\DeviceModels.json" LogicalName="BudsTrayApp.Data.DeviceModels.json" />
-    <EmbeddedResource Include="Data\EqModeNames.json" LogicalName="BudsTrayApp.Data.EqModeNames.json" />
-    <EmbeddedResource Include="Data\EqModeNames.en.json" LogicalName="BudsTrayApp.Data.EqModeNames.en.json" />
-    <EmbeddedResource Include="Data\EqModeNames.de.json" LogicalName="BudsTrayApp.Data.EqModeNames.de.json" />
-    <EmbeddedResource Include="Data\EqModeNames.ru.json" LogicalName="BudsTrayApp.Data.EqModeNames.ru.json" />
+    <EmbeddedResource Include="Data\device-catalog.json" LogicalName="BudsTrayApp.Data.device-catalog.json" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\placeholder_earbuds.png" />

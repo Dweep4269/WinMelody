@@ -10,7 +10,7 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
 
-For WinMelody, the active effort is `winmelody`: the map and tickets live in `.scratch/winmelody/`. Local-markdown tracker files (`map.md`, `issues/`) are committed publicly as part of the repo. Research reports under `.scratch/winmelody/research/` are working notes and are ignored, never tracked.
+For WinMelody, the active effort is `winmelody`: the map and tickets live in `.scratch/winmelody/`. Local-markdown tracker files (`map.md`, `issues/`, and sanitised research reports in `research/`) are committed publicly as part of the repo. Research reports are tracked alongside their tickets once sanitised; raw captures and unsanitised artifacts stay untracked.
 
 ## When a skill says "publish to the issue tracker"
 

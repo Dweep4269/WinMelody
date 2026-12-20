@@ -12,7 +12,7 @@ A build-ready route for WinMelody: a public, capability-driven Windows 11 compan
 - **UX:** UI via prototype; optional Figma edits from the user inform later iterations.
 - **Hardware truth:** OnePlus Buds 3 (`063C14`, colour `3`) is the only assumed test device; all 137 models are capability-driven; manual model override stays available.
 - **Tracker and docs:** tracker in `.scratch/winmelody/` (local markdown); agent docs in `docs/agents/`; glossary in `CONTEXT.md`; ADRs in `docs/adr/`.
-- **Research reports** live in `.scratch/winmelody/research/` (local working notes, ignored, never published).
+- **Research reports** live in `.scratch/winmelody/research/` and are linked from resolved tickets once sanitised; raw captures stay untracked.
 - **Never publish:** HeyMelody APK, decompiled sources, extracted resources, `OppoPodsManager-main/` snapshot, official artwork, logs.
 - **Do not contact the OppoPodsManager developer.**
 - **Settled user decisions:**

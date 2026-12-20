@@ -55,11 +55,11 @@ The project targets `net8.0-windows10.0.19041.0` with `win-x64` and produces `Bu
 | `Data/` | Embedded device catalog (`DeviceModels.json`) and EQ mode-name tables (`EqModeNames*.json`), loaded as manifest resources. |
 | `Assets/` | Original WinMelody assets; currently the neutral placeholder image. |
 | `heymelody_images/` | Project-authored reverse-engineering notes and downloader utility for HeyMelody assets. Contains no downloaded assets. |
-| `.scratch/winmelody/` | Public wayfinder map and decision tickets (local-markdown issue tracker). Research reports under `.scratch/winmelody/research/` are local only. |
+| `.scratch/winmelody/` | Public wayfinder map and decision tickets (local-markdown issue tracker). Sanitised research reports under `.scratch/winmelody/research/` are published alongside their resolved tickets; raw captures stay untracked. |
 | `docs/` | Agent skill docs (`docs/agents/`) and architecture decision records (`docs/adr/`). |
 | `sampleui.png` | Early UI mockup by the project author. |
 
-Not tracked and never published: `sources/`, `resources/`, `OppoPodsManager-main/`, `*.apk`, build output (`bin/`, `obj/`), logs, Python caches, research reports, downloaded asset packages and the old `heymelody_images/melody_ui_img_capsule.*` files. They stay on the local disk for research only and are listed in `.gitignore`.
+Not tracked and never published: `sources/`, `resources/`, `OppoPodsManager-main/`, `*.apk`, build output (`bin/`, `obj/`), logs, Python caches, raw HCI/Bluetooth captures, downloaded asset packages and the old `heymelody_images/melody_ui_img_capsule.*` files. They stay on the local disk for research only and are listed in `.gitignore`. Research reports under `.scratch/winmelody/research/` are different: they are project notes, tracked publicly alongside their tickets once sanitised (no long verbatim decompiled excerpts, proprietary assets, raw captures, personal device identifiers or logs).
 
 ## Provenance and credits
 

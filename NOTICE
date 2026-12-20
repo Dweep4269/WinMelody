@@ -32,7 +32,8 @@ What is NOT included or distributed
 - The HeyMelody (com.heytap.headset) APK, decompiled Java sources, extracted
   resources and official artwork packages are proprietary third-party
   material and are not distributed in this repository.
-- Research notes, HCI captures and generated asset caches are not tracked.
+- Raw HCI captures, logs and generated asset caches are not tracked; sanitised
+  research reports are tracked publicly once their ticket resolves.
 
 Planned licence transition
 --------------------------

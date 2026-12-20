@@ -27,5 +27,9 @@ heymelody_assets/
 heymelody_images/heymelody_assets/
 *.zip
 
-# Research reports written by other agents (not part of the public repo)
-.scratch/winmelody/research/
+# Raw capture files stay untracked; sanitised research reports are tracked
+*.btsnoop
+*.hci
+*.cfa
+*.pcap
+*.pcapng

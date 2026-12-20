@@ -6,6 +6,7 @@ using System.Windows.Media.Animation;
 using BudsTrayApp.UI;
 using BudsTrayApp.UI.ViewModels;
 using Wpf.Ui.Appearance;
+using Wpf.Ui.Controls;
 
 namespace BudsTrayApp;
 
@@ -29,7 +30,9 @@ public partial class HoverWindow : Window
     {
         InitializeComponent();
         DataContext = viewModel;
-        SystemThemeWatcher.Watch(this);
+        // Layered popup card: follow the system theme/accent without applying a DWM backdrop to a transparent window.
+        SystemThemeWatcher.Watch(this, WindowBackdropType.None);
+        Closing += (_, _) => SystemThemeWatcher.UnWatch(this);
     }
 
     /// <summary>True while the flyout is visible and not playing its closing animation.</summary>

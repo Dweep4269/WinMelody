@@ -8,6 +8,8 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using BudsTrayApp.UI;
 using BudsTrayApp.UI.ViewModels;
+using Wpf.Ui.Appearance;
+using Wpf.Ui.Controls;
 
 namespace BudsTrayApp;
 
@@ -16,6 +18,9 @@ public partial class ToastWindow : Window
     public ToastWindow()
     {
         InitializeComponent();
+        // Layered popup card: keep the system theme/accent in sync without applying a DWM backdrop.
+        SystemThemeWatcher.Watch(this, WindowBackdropType.None);
+        Closing += (_, _) => SystemThemeWatcher.UnWatch(this);
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -46,6 +51,7 @@ public partial class ToastWindow : Window
     {
         var toast = new ToastWindow();
         toast.TitleText.Text = string.IsNullOrWhiteSpace(deviceName) ? "WinMelody" : deviceName;
+        toast.TitleText.ToolTip = toast.TitleText.Text;
         toast.LText.Text = FormatBattery(leftBattery);
         toast.RText.Text = FormatBattery(rightBattery);
         toast.CText.Text = FormatBattery(caseBattery);
@@ -60,6 +66,7 @@ public partial class ToastWindow : Window
         toast.ConnectedPanel.Visibility = Visibility.Collapsed;
         toast.DisconnectedPanel.Visibility = Visibility.Visible;
         toast.DisconnectedTitleText.Text = string.IsNullOrWhiteSpace(deviceName) ? "WinMelody" : deviceName;
+        toast.DisconnectedTitleText.ToolTip = toast.DisconnectedTitleText.Text;
 
         await ShowAnimatedAsync(toast);
     }

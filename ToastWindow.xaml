@@ -11,7 +11,8 @@
         Topmost="True"
         ShowInTaskbar="False"
         ShowActivated="False"
-        ResizeMode="NoResize">
+        ResizeMode="NoResize"
+        AutomationProperties.Name="WinMelody connection notification">
 
     <Border x:Name="RootCard"
             Style="{StaticResource PopupCardStyle}"
@@ -38,37 +39,36 @@
                        Stretch="Uniform"
                        RenderOptions.BitmapScalingMode="HighQuality"
                        Margin="0,0,12,0"
-                       VerticalAlignment="Center" />
+                       VerticalAlignment="Center"
+                       AutomationProperties.Name="Earbuds artwork" />
 
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock x:Name="TitleText"
-                               Text="WinMelody"
-                               Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
-                               FontSize="11"
-                               FontWeight="SemiBold"
-                               TextTrimming="CharacterEllipsis" />
+                    <ui:TextBlock x:Name="TitleText"
+                                  Text="WinMelody"
+                                  FontTypography="BodyStrong"
+                                  Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                  TextTrimming="CharacterEllipsis" />
                     <StackPanel Orientation="Horizontal" Margin="0,3,0,8">
                         <ui:SymbolIcon Symbol="BluetoothConnected24"
                                        FontSize="14"
                                        Margin="0,0,6,0"
                                        Foreground="{ui:ThemeResource SystemFillColorSuccessBrush}" />
-                        <TextBlock Text="Connected"
-                                   Foreground="{ui:ThemeResource SystemFillColorSuccessBrush}"
-                                   FontSize="14"
-                                   FontWeight="SemiBold" />
+                        <ui:TextBlock Text="Connected"
+                                      FontTypography="BodyStrong"
+                                      Foreground="{ui:ThemeResource SystemFillColorSuccessBrush}" />
                     </StackPanel>
                     <UniformGrid Columns="3">
                         <StackPanel HorizontalAlignment="Left">
-                            <TextBlock Text="Left" Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}" FontSize="10" />
-                            <TextBlock x:Name="LText" Text="—" Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}" FontSize="13" FontWeight="SemiBold" />
+                            <ui:TextBlock Text="Left" FontTypography="Caption" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                            <ui:TextBlock x:Name="LText" Text="—" FontTypography="BodyStrong" Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}" />
                         </StackPanel>
                         <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="Case" Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}" FontSize="10" />
-                            <TextBlock x:Name="CText" Text="—" Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}" FontSize="13" FontWeight="SemiBold" />
+                            <ui:TextBlock Text="Case" FontTypography="Caption" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                            <ui:TextBlock x:Name="CText" Text="—" FontTypography="BodyStrong" Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}" />
                         </StackPanel>
                         <StackPanel HorizontalAlignment="Right">
-                            <TextBlock Text="Right" Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}" FontSize="10" />
-                            <TextBlock x:Name="RText" Text="—" Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}" FontSize="13" FontWeight="SemiBold" />
+                            <ui:TextBlock Text="Right" FontTypography="Caption" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                            <ui:TextBlock x:Name="RText" Text="—" FontTypography="BodyStrong" Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}" />
                         </StackPanel>
                     </UniformGrid>
                 </StackPanel>
@@ -87,27 +87,26 @@
                        Stretch="Uniform"
                        Opacity="0.6"
                        Margin="0,0,12,0"
-                       VerticalAlignment="Center" />
+                       VerticalAlignment="Center"
+                       AutomationProperties.Name="Earbuds placeholder artwork" />
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock x:Name="DisconnectedTitleText"
-                               Text="WinMelody"
-                               Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
-                               FontSize="11"
-                               FontWeight="SemiBold"
-                               TextTrimming="CharacterEllipsis" />
+                    <ui:TextBlock x:Name="DisconnectedTitleText"
+                                  Text="WinMelody"
+                                  FontTypography="BodyStrong"
+                                  Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                  TextTrimming="CharacterEllipsis" />
                     <StackPanel Orientation="Horizontal" Margin="0,3,0,4">
                         <ui:SymbolIcon Symbol="BluetoothDisabled24"
                                        FontSize="14"
                                        Margin="0,0,6,0"
                                        Foreground="{ui:ThemeResource SystemFillColorCriticalBrush}" />
-                        <TextBlock Text="Disconnected"
-                                   Foreground="{ui:ThemeResource SystemFillColorCriticalBrush}"
-                                   FontSize="14"
-                                   FontWeight="SemiBold" />
+                        <ui:TextBlock Text="Disconnected"
+                                      FontTypography="BodyStrong"
+                                      Foreground="{ui:ThemeResource SystemFillColorCriticalBrush}" />
                     </StackPanel>
-                    <TextBlock Text="Connection was lost."
-                               Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
-                               FontSize="11" />
+                    <ui:TextBlock Text="Connection was lost."
+                                  FontTypography="Caption"
+                                  Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
             </Grid>
         </Grid>

@@ -19,7 +19,10 @@
         </Grid.RowDefinitions>
 
         <!-- Custom title bar: device picker + refresh -->
-        <ui:TitleBar Grid.Row="0" Title="WinMelody">
+        <ui:TitleBar x:Name="WindowTitleBar"
+                     Grid.Row="0"
+                     Title="WinMelody"
+                     Loaded="WindowTitleBar_Loaded">
             <ui:TitleBar.Header>
                 <Grid Margin="8,0,0,0" VerticalAlignment="Center">
                     <Grid.ColumnDefinitions>
@@ -36,13 +39,15 @@
                               ItemsSource="{Binding AvailableDevices}"
                               SelectedItem="{Binding SelectedDevice}"
                               DisplayMemberPath="Name"
-                              ToolTip="Paired and connected earbuds" />
+                              ToolTip="Paired and connected earbuds"
+                              AutomationProperties.Name="Select earbuds device" />
 
                     <ui:Button Grid.Column="1"
                                Content="Refresh"
                                Command="{Binding RefreshDevicesCommand}"
                                Appearance="Transparent"
-                               ToolTip="Scan for paired devices">
+                               ToolTip="Scan for paired devices"
+                               AutomationProperties.Name="Refresh paired devices">
                         <ui:Button.Icon>
                             <ui:SymbolIcon Symbol="ArrowSync24" />
                         </ui:Button.Icon>
@@ -54,19 +59,23 @@
                                      Height="18"
                                      Margin="6,0,0,0"
                                      VerticalAlignment="Center"
-                                     Visibility="{Binding IsScanning, Converter={StaticResource BoolToVisibility}}" />
+                                     Visibility="{Binding IsScanning, Converter={StaticResource BoolToVisibility}}"
+                                     AutomationProperties.Name="Scanning for paired earbuds" />
                 </Grid>
             </ui:TitleBar.Header>
         </ui:TitleBar>
 
         <!-- Error surface -->
-        <ui:InfoBar Grid.Row="1"
+        <ui:InfoBar x:Name="ErrorInfoBar"
+                    Grid.Row="1"
                     IsOpen="{Binding HasError, Mode=TwoWay}"
+                    IsVisibleChanged="ErrorInfoBar_IsVisibleChanged"
                     Title="Something went wrong"
                     Message="{Binding ErrorMessage}"
                     Severity="Error"
                     IsClosable="True"
-                    Margin="16,6,16,0" />
+                    Margin="16,6,16,0"
+                    AutomationProperties.Name="Error notification" />
 
         <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="0,0,0,8">
             <StackPanel Margin="20,8,20,20">
@@ -78,20 +87,19 @@
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
                             <ui:ProgressRing IsIndeterminate="True" Width="22" Height="22" Margin="0,0,10,0" />
-                            <TextBlock Text="Scanning for paired earbuds…"
-                                       FontSize="15"
-                                       FontWeight="SemiBold"
-                                       VerticalAlignment="Center" />
+                            <ui:TextBlock Text="Scanning for paired earbuds…"
+                                          FontTypography="Subtitle"
+                                          Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                          VerticalAlignment="Center" />
                         </StackPanel>
-                        <TextBlock Text="Looking for connected and paired Bluetooth earbuds."
-                                   FontSize="12"
-                                   Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
-                                   Margin="0,8,0,0" />
-                        <Border Height="14" Width="180" CornerRadius="4" HorizontalAlignment="Left"
-                                Background="{ui:ThemeResource ControlFillColorDefaultBrush}" Margin="0,16,0,0" />
-                        <Border Height="14" Width="240" CornerRadius="4" HorizontalAlignment="Left"
-                                Background="{ui:ThemeResource ControlFillColorDefaultBrush}" Margin="0,8,0,0" />
-                        <Border Height="64" CornerRadius="8"
+                        <ui:TextBlock Text="Looking for connected and paired Bluetooth earbuds."
+                                      Style="{StaticResource SecondaryTextStyle}"
+                                      Margin="0,8,0,0" />
+                        <Border Height="14" CornerRadius="4" HorizontalAlignment="Stretch"
+                                Background="{ui:ThemeResource ControlFillColorDefaultBrush}" Margin="0,16,90,0" />
+                        <Border Height="14" CornerRadius="4" HorizontalAlignment="Stretch"
+                                Background="{ui:ThemeResource ControlFillColorDefaultBrush}" Margin="0,8,40,0" />
+                        <Border Height="64" CornerRadius="8" HorizontalAlignment="Stretch"
                                 Background="{ui:ThemeResource ControlFillColorDefaultBrush}" Margin="0,14,0,0" />
                     </StackPanel>
                 </ui:Card>
@@ -106,17 +114,17 @@
                                Stretch="Uniform"
                                Opacity="0.85"
                                Margin="0,0,0,12" />
-                        <TextBlock Text="No paired earbuds found"
-                                   FontSize="17"
-                                   FontWeight="SemiBold"
-                                   HorizontalAlignment="Center" />
-                        <TextBlock Text="Pair your OPPO, OnePlus or realme earbuds in Windows Settings, then scan again."
-                                   FontSize="12"
-                                   Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
-                                   TextWrapping="Wrap"
-                                   TextAlignment="Center"
-                                   MaxWidth="360"
-                                   Margin="0,6,0,14" />
+                        <ui:TextBlock Text="No paired earbuds found"
+                                      FontTypography="Subtitle"
+                                      Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                      HorizontalAlignment="Center" />
+                        <ui:TextBlock Text="Pair your OPPO, OnePlus or realme earbuds in Windows Settings, then scan again."
+                                      FontTypography="Body"
+                                      Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                                      TextWrapping="Wrap"
+                                      TextAlignment="Center"
+                                      MaxWidth="360"
+                                      Margin="0,6,0,14" />
                         <ui:Button Content="Scan for devices"
                                    Command="{Binding RefreshDevicesCommand}"
                                    Appearance="Primary"
@@ -134,10 +142,11 @@
                         <StackPanel Orientation="Horizontal">
                             <ui:ProgressRing IsIndeterminate="True" Width="20" Height="20" Margin="0,0,12,0" />
                             <StackPanel>
-                                <TextBlock Text="{Binding StatusText}" FontSize="14" FontWeight="SemiBold" />
-                                <TextBlock Text="Finishing handshake and reading device state."
-                                           FontSize="12"
-                                           Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                                <ui:TextBlock Text="{Binding StatusText}"
+                                              FontTypography="BodyStrong"
+                                              Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}" />
+                                <ui:TextBlock Text="Finishing handshake and reading device state."
+                                              Style="{StaticResource SecondaryTextStyle}" />
                             </StackPanel>
                         </StackPanel>
                     </ui:Card>
@@ -152,11 +161,10 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
-                                <TextBlock Text="Connection failed" FontSize="14" FontWeight="SemiBold" />
-                                <TextBlock Text="{Binding ErrorMessage}"
-                                           FontSize="12"
-                                           Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
-                                           TextWrapping="Wrap" />
+                                <ui:TextBlock Text="Connection failed"
+                                              Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="{Binding ErrorMessage}"
+                                              Style="{StaticResource SecondaryTextStyle}" />
                             </StackPanel>
                             <ui:Button Grid.Column="1"
                                        Content="Retry"
@@ -182,22 +190,25 @@
                                                    VerticalAlignment="Center"
                                                    Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
                                     <StackPanel>
-                                        <TextBlock Text="{Binding DeviceTitle}"
-                                                   FontSize="20"
-                                                   FontWeight="SemiBold"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding ModelDetailsText}"
-                                                   Style="{StaticResource SecondaryTextStyle}"
-                                                   Margin="0,2,0,0" />
+                                        <ui:TextBlock Text="{Binding DeviceTitle}"
+                                                      FontTypography="Subtitle"
+                                                      Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                                      TextTrimming="CharacterEllipsis"
+                                                      ToolTip="{Binding DeviceTitle}" />
+                                        <ui:TextBlock Text="{Binding ModelDetailsText}"
+                                                      Style="{StaticResource SecondaryTextStyle}"
+                                                      Margin="0,2,0,0" />
                                     </StackPanel>
                                 </StackPanel>
                                 <Border Grid.Column="1"
                                         VerticalAlignment="Top"
                                         CornerRadius="12"
                                         Padding="10,4"
-                                        Background="{ui:ThemeResource ControlFillColorDefaultBrush}">
+                                        Background="{ui:ThemeResource ControlFillColorDefaultBrush}"
+                                        AutomationProperties.Name="{Binding StatusText}">
                                     <StackPanel Orientation="Horizontal">
-                                        <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                 AutomationProperties.Name="{Binding StatusText}">
                                             <Ellipse.Style>
                                                 <Style TargetType="Ellipse">
                                                     <Setter Property="Fill" Value="{ui:ThemeResource SystemFillColorCriticalBrush}" />
@@ -212,7 +223,9 @@
                                                 </Style>
                                             </Ellipse.Style>
                                         </Ellipse>
-                                        <TextBlock Text="{Binding StatusText}" FontSize="12" FontWeight="SemiBold" />
+                                        <ui:TextBlock Text="{Binding StatusText}"
+                                                      FontTypography="BodyStrong"
+                                                      Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}" />
                                     </StackPanel>
                                 </Border>
                             </Grid>
@@ -224,7 +237,8 @@
                                        MaxHeight="130"
                                        RenderOptions.BitmapScalingMode="HighQuality"
                                        VerticalAlignment="Center"
-                                       HorizontalAlignment="Center">
+                                       HorizontalAlignment="Center"
+                                       AutomationProperties.Name="{Binding DeviceTitle, StringFormat={}{0} artwork}">
                                     <Image.Effect>
                                         <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.25" Color="Black" />
                                     </Image.Effect>
@@ -235,9 +249,9 @@
                                         Padding="8,2"
                                         Background="{ui:ThemeResource ControlFillColorDefaultBrush}"
                                         Visibility="{Binding IsPlaceholderArtwork, Converter={StaticResource BoolToVisibility}}">
-                                    <TextBlock Text="{Binding ArtworkBadgeText}"
-                                               FontSize="10"
-                                               Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                                    <ui:TextBlock Text="{Binding ArtworkBadgeText}"
+                                                  FontTypography="Caption"
+                                                  Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
                                 </Border>
                             </Grid>
 
@@ -248,12 +262,17 @@
                                         Padding="10"
                                         Margin="0,0,4,0">
                                     <StackPanel>
-                                        <TextBlock Text="Left" FontSize="11"
-                                                   Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
-                                                   HorizontalAlignment="Center" />
-                                        <TextBlock Text="{Binding LeftBatteryText}" FontSize="22" FontWeight="Bold"
-                                                   HorizontalAlignment="Center" />
-                                        <ProgressBar Value="{Binding LeftBatteryProgress, Mode=OneWay}" Maximum="100" Height="4" Margin="0,4,0,0">
+                                        <ui:TextBlock Text="Left"
+                                                      FontTypography="Caption"
+                                                      Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                                                      HorizontalAlignment="Center" />
+                                        <ui:TextBlock Text="{Binding LeftBatteryText}"
+                                                      FontTypography="Subtitle"
+                                                      Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                                      HorizontalAlignment="Center" />
+                                        <ProgressBar Value="{Binding LeftBatteryProgress, Mode=OneWay}"
+                                                     Maximum="100" Height="4" Margin="0,4,0,0"
+                                                     AutomationProperties.Name="Left earbud battery">
                                             <ProgressBar.Style>
                                                 <Style TargetType="ProgressBar">
                                                     <Style.Triggers>
@@ -271,12 +290,17 @@
                                         Padding="10"
                                         Margin="2,0,4,0">
                                     <StackPanel>
-                                        <TextBlock Text="Case" FontSize="11"
-                                                   Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
-                                                   HorizontalAlignment="Center" />
-                                        <TextBlock Text="{Binding CaseBatteryText}" FontSize="22" FontWeight="Bold"
-                                                   HorizontalAlignment="Center" />
-                                        <ProgressBar Value="{Binding CaseBatteryProgress, Mode=OneWay}" Maximum="100" Height="4" Margin="0,4,0,0">
+                                        <ui:TextBlock Text="Case"
+                                                      FontTypography="Caption"
+                                                      Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                                                      HorizontalAlignment="Center" />
+                                        <ui:TextBlock Text="{Binding CaseBatteryText}"
+                                                      FontTypography="Subtitle"
+                                                      Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                                      HorizontalAlignment="Center" />
+                                        <ProgressBar Value="{Binding CaseBatteryProgress, Mode=OneWay}"
+                                                     Maximum="100" Height="4" Margin="0,4,0,0"
+                                                     AutomationProperties.Name="Case battery">
                                             <ProgressBar.Style>
                                                 <Style TargetType="ProgressBar">
                                                     <Style.Triggers>
@@ -294,12 +318,17 @@
                                         Padding="10"
                                         Margin="4,0,0,0">
                                     <StackPanel>
-                                        <TextBlock Text="Right" FontSize="11"
-                                                   Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
-                                                   HorizontalAlignment="Center" />
-                                        <TextBlock Text="{Binding RightBatteryText}" FontSize="22" FontWeight="Bold"
-                                                   HorizontalAlignment="Center" />
-                                        <ProgressBar Value="{Binding RightBatteryProgress, Mode=OneWay}" Maximum="100" Height="4" Margin="0,4,0,0">
+                                        <ui:TextBlock Text="Right"
+                                                      FontTypography="Caption"
+                                                      Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                                                      HorizontalAlignment="Center" />
+                                        <ui:TextBlock Text="{Binding RightBatteryText}"
+                                                      FontTypography="Subtitle"
+                                                      Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                                      HorizontalAlignment="Center" />
+                                        <ProgressBar Value="{Binding RightBatteryProgress, Mode=OneWay}"
+                                                     Maximum="100" Height="4" Margin="0,4,0,0"
+                                                     AutomationProperties.Name="Right earbud battery">
                                             <ProgressBar.Style>
                                                 <Style TargetType="ProgressBar">
                                                     <Style.Triggers>
@@ -314,12 +343,12 @@
                                 </Border>
                             </UniformGrid>
 
-                            <TextBlock Text="{Binding WearStateText}"
-                                       Visibility="{Binding HasWearStateText, Converter={StaticResource BoolToVisibility}}"
-                                       FontSize="12"
-                                       Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}"
-                                       HorizontalAlignment="Center"
-                                       Margin="0,12,0,0" />
+                            <ui:TextBlock Text="{Binding WearStateText}"
+                                          Visibility="{Binding HasWearStateText, Converter={StaticResource BoolToVisibility}}"
+                                          FontTypography="Caption"
+                                          Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                                          HorizontalAlignment="Center"
+                                          Margin="0,12,0,0" />
                         </StackPanel>
                     </ui:Card>
 
@@ -331,11 +360,11 @@
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Info24" FontSize="16" Margin="0,0,8,0"
                                                Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Text="Limited controls" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="Limited controls" Style="{StaticResource SectionTitleStyle}" />
                             </StackPanel>
-                            <TextBlock Text="This model exposes battery and status only in the catalog — no adjustable noise, audio or device controls are available for it yet."
-                                       Style="{StaticResource SecondaryTextStyle}"
-                                       Margin="0,4,0,0" />
+                            <ui:TextBlock Text="This model exposes battery and status only in the catalog — no adjustable noise, audio or device controls are available for it yet."
+                                          Style="{StaticResource SecondaryTextStyle}"
+                                          Margin="0,4,0,0" />
                         </StackPanel>
                     </ui:Card>
 
@@ -347,11 +376,11 @@
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Headset24" FontSize="16" Margin="0,0,8,0"
                                                Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Text="Noise Control" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="Noise Control" Style="{StaticResource SectionTitleStyle}" />
                             </StackPanel>
-                            <TextBlock Text="Modes supported by this model"
-                                       Style="{StaticResource SecondaryTextStyle}"
-                                       Margin="0,2,0,10" />
+                            <ui:TextBlock Text="Modes supported by this model"
+                                          Style="{StaticResource SecondaryTextStyle}"
+                                          Margin="0,2,0,10" />
 
                             <ItemsControl ItemsSource="{Binding AncGroups}" IsEnabled="{Binding CanControlDevice}">
                                 <ItemsControl.ItemsPanel>
@@ -365,8 +394,8 @@
                                                    Command="{Binding DataContext.SelectAncOptionCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
                                                    CommandParameter="{Binding}"
                                                    Padding="12,6"
-                                                   Margin="0,0,6,0" Style="{StaticResource SelectablePillButtonStyle}">
-                                        </ui:Button>
+                                                   Margin="0,0,6,0"
+                                                   Style="{StaticResource SelectablePillButtonStyle}" />
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -377,10 +406,10 @@
                                     Background="{ui:ThemeResource ControlFillColorDefaultBrush}"
                                     Visibility="{Binding HasAncSubModes, Converter={StaticResource BoolToVisibility}}">
                                 <StackPanel>
-                                    <TextBlock Text="{Binding AncSubModeHeader}"
-                                               FontSize="12"
-                                               Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
-                                               Margin="0,0,0,8" />
+                                    <ui:TextBlock Text="{Binding AncSubModeHeader}"
+                                                  FontTypography="Caption"
+                                                  Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                                                  Margin="0,0,0,8" />
                                     <ItemsControl ItemsSource="{Binding ActiveAncChildren}" IsEnabled="{Binding CanControlDevice}">
                                         <ItemsControl.ItemsPanel>
                                             <ItemsPanelTemplate>
@@ -393,9 +422,8 @@
                                                            Command="{Binding DataContext.SelectAncChildCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
                                                            CommandParameter="{Binding}"
                                                            Padding="10,4"
-                                                           FontSize="12"
-                                                           Margin="0,0,6,0" Style="{StaticResource SelectablePillButtonStyle}">
-                                                </ui:Button>
+                                                           Margin="0,0,6,0"
+                                                           Style="{StaticResource SelectablePillButtonStyle}" />
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
@@ -412,11 +440,11 @@
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="MusicNote224" FontSize="16" Margin="0,0,8,0"
                                                Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Text="Equalizer" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="Equalizer" Style="{StaticResource SectionTitleStyle}" />
                             </StackPanel>
-                            <TextBlock Text="Presets from the device catalog"
-                                       Style="{StaticResource SecondaryTextStyle}"
-                                       Margin="0,2,0,10" />
+                            <ui:TextBlock Text="Presets from the device catalog"
+                                          Style="{StaticResource SecondaryTextStyle}"
+                                          Margin="0,2,0,10" />
                             <ItemsControl ItemsSource="{Binding EqPresets}" IsEnabled="{Binding CanControlDevice}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -429,8 +457,8 @@
                                                    Command="{Binding DataContext.SelectEqPresetCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
                                                    CommandParameter="{Binding}"
                                                    Padding="12,6"
-                                                   Margin="0,0,6,6" Style="{StaticResource SelectablePillButtonStyle}">
-                                        </ui:Button>
+                                                   Margin="0,0,6,6"
+                                                   Style="{StaticResource SelectablePillButtonStyle}" />
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -445,14 +473,15 @@
                         </ui:CardControl.Icon>
                         <ui:CardControl.Header>
                             <StackPanel>
-                                <TextBlock Text="Spatial Audio" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="Immersive 3D audio mode" Style="{StaticResource SecondaryTextStyle}" />
+                                <ui:TextBlock Text="Spatial Audio" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="Immersive 3D audio mode" Style="{StaticResource SecondaryTextStyle}" />
                             </StackPanel>
                         </ui:CardControl.Header>
                         <ComboBox SelectedValuePath="Content"
                                   SelectedValue="{Binding SpatialAudioMode}"
                                   Width="140"
-                                  IsEnabled="{Binding CanControlDevice}">
+                                  IsEnabled="{Binding CanControlDevice}"
+                                  AutomationProperties.Name="Spatial audio mode">
                             <ComboBoxItem Content="Off" />
                             <ComboBoxItem Content="Fixed" />
                             <ComboBoxItem Content="Track" />
@@ -467,11 +496,13 @@
                         </ui:CardControl.Icon>
                         <ui:CardControl.Header>
                             <StackPanel>
-                                <TextBlock Text="Spatial Sound" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="Legacy spatial audio switch" Style="{StaticResource SecondaryTextStyle}" />
+                                <ui:TextBlock Text="Spatial Sound" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="Legacy spatial audio switch" Style="{StaticResource SecondaryTextStyle}" />
                             </StackPanel>
                         </ui:CardControl.Header>
-                        <ui:ToggleSwitch IsChecked="{Binding SpatialSoundEnabled}" IsEnabled="{Binding CanControlDevice}" />
+                        <ui:ToggleSwitch IsChecked="{Binding SpatialSoundEnabled}"
+                                         IsEnabled="{Binding CanControlDevice}"
+                                         AutomationProperties.Name="Spatial Sound" />
                     </ui:CardControl>
 
                     <!-- Bass engine -->
@@ -482,11 +513,13 @@
                         </ui:CardControl.Icon>
                         <ui:CardControl.Header>
                             <StackPanel>
-                                <TextBlock Text="BassWave™" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="Dynamic bass enhancement" Style="{StaticResource SecondaryTextStyle}" />
+                                <ui:TextBlock Text="BassWave™" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="Dynamic bass enhancement" Style="{StaticResource SecondaryTextStyle}" />
                             </StackPanel>
                         </ui:CardControl.Header>
-                        <ui:ToggleSwitch IsChecked="{Binding BassWaveEnabled}" IsEnabled="{Binding CanControlDevice}" />
+                        <ui:ToggleSwitch IsChecked="{Binding BassWaveEnabled}"
+                                         IsEnabled="{Binding CanControlDevice}"
+                                         AutomationProperties.Name="BassWave" />
                     </ui:CardControl>
 
                     <!-- Game mode -->
@@ -497,11 +530,13 @@
                         </ui:CardControl.Icon>
                         <ui:CardControl.Header>
                             <StackPanel>
-                                <TextBlock Text="Game Mode" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="Low latency audio for gaming" Style="{StaticResource SecondaryTextStyle}" />
+                                <ui:TextBlock Text="Game Mode" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="Low latency audio for gaming" Style="{StaticResource SecondaryTextStyle}" />
                             </StackPanel>
                         </ui:CardControl.Header>
-                        <ui:ToggleSwitch IsChecked="{Binding IsGameModeEnabled}" IsEnabled="{Binding CanControlDevice}" />
+                        <ui:ToggleSwitch IsChecked="{Binding IsGameModeEnabled}"
+                                         IsEnabled="{Binding CanControlDevice}"
+                                         AutomationProperties.Name="Game Mode" />
                     </ui:CardControl>
 
                     <!-- Dual device / multi-connect -->
@@ -512,16 +547,18 @@
                         </ui:CardControl.Icon>
                         <ui:CardControl.Header>
                             <StackPanel>
-                                <TextBlock Text="Dual Connection" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="Connect to two devices at once" Style="{StaticResource SecondaryTextStyle}" />
-                                <TextBlock Text="Multi-device management (v2) is read-only in this prototype."
-                                           FontSize="11"
-                                           Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}"
-                                           TextWrapping="Wrap"
-                                           Visibility="{Binding ShowDualDeviceManage, Converter={StaticResource BoolToVisibility}}" />
+                                <ui:TextBlock Text="Dual Connection" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="Connect to two devices at once" Style="{StaticResource SecondaryTextStyle}" />
+                                <ui:TextBlock Text="Multi-device management (v2) is read-only in this prototype."
+                                              FontTypography="Caption"
+                                              Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                                              TextWrapping="Wrap"
+                                              Visibility="{Binding ShowDualDeviceManage, Converter={StaticResource BoolToVisibility}}" />
                             </StackPanel>
                         </ui:CardControl.Header>
-                        <ui:ToggleSwitch IsChecked="{Binding IsDualDeviceEnabled}" IsEnabled="{Binding CanControlDevice}" />
+                        <ui:ToggleSwitch IsChecked="{Binding IsDualDeviceEnabled}"
+                                         IsEnabled="{Binding CanControlDevice}"
+                                         AutomationProperties.Name="Dual Connection" />
                     </ui:CardControl>
 
                     <!-- Wear detection -->
@@ -532,11 +569,13 @@
                         </ui:CardControl.Icon>
                         <ui:CardControl.Header>
                             <StackPanel>
-                                <TextBlock Text="Wear Detection" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="In-ear detection switch" Style="{StaticResource SecondaryTextStyle}" />
+                                <ui:TextBlock Text="Wear Detection" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="In-ear detection switch" Style="{StaticResource SecondaryTextStyle}" />
                             </StackPanel>
                         </ui:CardControl.Header>
-                        <ui:ToggleSwitch IsChecked="{Binding IsWearDetectionEnabled}" IsEnabled="{Binding CanControlDevice}" />
+                        <ui:ToggleSwitch IsChecked="{Binding IsWearDetectionEnabled}"
+                                         IsEnabled="{Binding CanControlDevice}"
+                                         AutomationProperties.Name="Wear Detection" />
                     </ui:CardControl>
 
                     <!-- Find earbuds -->
@@ -547,11 +586,13 @@
                         </ui:CardControl.Icon>
                         <ui:CardControl.Header>
                             <StackPanel>
-                                <TextBlock Text="Find Earbuds" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="Ring the earbuds until you stop" Style="{StaticResource SecondaryTextStyle}" />
+                                <ui:TextBlock Text="Find Earbuds" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="Ring the earbuds until you stop" Style="{StaticResource SecondaryTextStyle}" />
                             </StackPanel>
                         </ui:CardControl.Header>
-                        <ui:ToggleSwitch IsChecked="{Binding IsFindingDevice}" IsEnabled="{Binding CanControlDevice}" />
+                        <ui:ToggleSwitch IsChecked="{Binding IsFindingDevice}"
+                                         IsEnabled="{Binding CanControlDevice}"
+                                         AutomationProperties.Name="Find Earbuds" />
                     </ui:CardControl>
 
                     <!-- Touch controls (read-only) -->
@@ -562,11 +603,11 @@
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Dialpad24" FontSize="16" Margin="0,0,8,0"
                                                Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Text="Touch Controls" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="Touch Controls" Style="{StaticResource SectionTitleStyle}" />
                             </StackPanel>
-                            <TextBlock Text="Read-only summary — remapping is research-gated and not writable in this prototype."
-                                       Style="{StaticResource SecondaryTextStyle}"
-                                       Margin="0,2,0,8" />
+                            <ui:TextBlock Text="Read-only summary — remapping is research-gated and not writable in this prototype."
+                                          Style="{StaticResource SecondaryTextStyle}"
+                                          Margin="0,2,0,8" />
                             <ItemsControl ItemsSource="{Binding TouchControlSummaries}">
                                 <ItemsControl.Style>
                                     <Style TargetType="ItemsControl">
@@ -580,15 +621,16 @@
                                 </ItemsControl.Style>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding}" FontSize="12" Margin="0,0,0,4" />
+                                        <ui:TextBlock Text="{Binding}"
+                                                      FontTypography="Body"
+                                                      Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                                      Margin="0,0,0,4" />
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock Text="No button assignments reported by the earbuds yet."
-                                       FontSize="12"
-                                       Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
+                            <ui:TextBlock Text="No button assignments reported by the earbuds yet.">
+                                <ui:TextBlock.Style>
+                                    <Style TargetType="{x:Type ui:TextBlock}" BasedOn="{StaticResource SecondaryTextStyle}">
                                         <Setter Property="Visibility" Value="Visible" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding HasTouchControlSummaries}" Value="True">
@@ -596,8 +638,8 @@
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
+                                </ui:TextBlock.Style>
+                            </ui:TextBlock>
                         </StackPanel>
                     </ui:Card>
 
@@ -609,7 +651,7 @@
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Settings24" FontSize="16" Margin="0,0,8,0"
                                                Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock Text="Device &amp; App" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="Device &amp; App" Style="{StaticResource SectionTitleStyle}" />
                             </StackPanel>
                             <Grid Margin="0,10,0,0">
                                 <Grid.ColumnDefinitions>
@@ -621,18 +663,30 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Model" Style="{StaticResource SecondaryTextStyle}"
-                                           Margin="0,0,16,6" />
-                                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding DeviceTitle}" FontSize="12"
-                                           FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,0,6" />
-                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Details" Style="{StaticResource SecondaryTextStyle}"
-                                           Margin="0,0,16,6" />
-                                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding ModelDetailsText}" FontSize="12"
-                                           TextWrapping="Wrap" Margin="0,0,0,6" />
-                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Firmware" Style="{StaticResource SecondaryTextStyle}"
-                                           Margin="0,0,16,0" />
-                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding FirmwareVersionText}" FontSize="12"
-                                           TextWrapping="Wrap" />
+                                <ui:TextBlock Grid.Row="0" Grid.Column="0" Text="Model"
+                                              Style="{StaticResource SecondaryTextStyle}"
+                                              Margin="0,0,16,6" />
+                                <ui:TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding DeviceTitle}"
+                                              FontTypography="BodyStrong"
+                                              Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                              TextTrimming="CharacterEllipsis"
+                                              ToolTip="{Binding DeviceTitle}"
+                                              Margin="0,0,0,6" />
+                                <ui:TextBlock Grid.Row="1" Grid.Column="0" Text="Details"
+                                              Style="{StaticResource SecondaryTextStyle}"
+                                              Margin="0,0,16,6" />
+                                <ui:TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding ModelDetailsText}"
+                                              FontTypography="Body"
+                                              Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                              TextWrapping="Wrap"
+                                              Margin="0,0,0,6" />
+                                <ui:TextBlock Grid.Row="2" Grid.Column="0" Text="Firmware"
+                                              Style="{StaticResource SecondaryTextStyle}"
+                                              Margin="0,0,16,0" />
+                                <ui:TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding FirmwareVersionText}"
+                                              FontTypography="Body"
+                                              Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                              TextWrapping="Wrap" />
                             </Grid>
                         </StackPanel>
                     </ui:Card>
@@ -645,11 +699,12 @@
                         </ui:CardControl.Icon>
                         <ui:CardControl.Header>
                             <StackPanel>
-                                <TextBlock Text="Start with Windows" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="Launch WinMelody automatically" Style="{StaticResource SecondaryTextStyle}" />
+                                <ui:TextBlock Text="Start with Windows" Style="{StaticResource SectionTitleStyle}" />
+                                <ui:TextBlock Text="Launch WinMelody automatically" Style="{StaticResource SecondaryTextStyle}" />
                             </StackPanel>
                         </ui:CardControl.Header>
-                        <ui:ToggleSwitch IsChecked="{Binding RunAtStartup}" />
+                        <ui:ToggleSwitch IsChecked="{Binding RunAtStartup}"
+                                         AutomationProperties.Name="Start with Windows" />
                     </ui:CardControl>
 
                 </StackPanel>

@@ -6,6 +6,8 @@
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
+                <!-- Bootstrap resources only; App.OnStartup calls ApplicationThemeManager.ApplySystemTheme(true)
+                     before the first window is shown so the app starts in the Windows light/dark theme. -->
                 <ui:ThemesDictionary Theme="Dark" />
                 <ui:ControlsDictionary />
             </ResourceDictionary.MergedDictionaries>
@@ -13,15 +15,20 @@
             <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
 
             <!-- Shared Fluent 2 typography and card styles used by the dashboard, flyout and toast. -->
-            <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="14" />
-                <Setter Property="FontWeight" Value="SemiBold" />
+            <Style x:Key="SectionTitleStyle" TargetType="{x:Type ui:TextBlock}">
+                <Setter Property="FontTypography" Value="BodyStrong" />
                 <Setter Property="Foreground" Value="{ui:ThemeResource TextFillColorPrimaryBrush}" />
             </Style>
 
-            <Style x:Key="SecondaryTextStyle" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="12" />
+            <Style x:Key="SecondaryTextStyle" TargetType="{x:Type ui:TextBlock}">
+                <Setter Property="FontTypography" Value="Caption" />
                 <Setter Property="Foreground" Value="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+
+            <Style x:Key="BodyTextStyle" TargetType="{x:Type ui:TextBlock}">
+                <Setter Property="FontTypography" Value="Body" />
+                <Setter Property="Foreground" Value="{ui:ThemeResource TextFillColorPrimaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
 

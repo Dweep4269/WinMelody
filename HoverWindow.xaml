@@ -3,14 +3,15 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         Title="WinMelody"
-        Width="340"
+        Width="360"
         SizeToContent="Height"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
         Topmost="True"
         ShowInTaskbar="False"
-        ResizeMode="NoResize">
+        ResizeMode="NoResize"
+        AutomationProperties.Name="WinMelody earbuds flyout">
 
     <Border x:Name="RootCard"
             Style="{StaticResource PopupCardStyle}"
@@ -26,46 +27,56 @@
             <!-- Header: device identity + status + open dashboard -->
             <Grid>
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse Width="10" Height="10" Margin="0,0,8,0" VerticalAlignment="Center">
-                        <Ellipse.Style>
-                            <Style TargetType="Ellipse">
-                                <Setter Property="Fill" Value="{ui:ThemeResource SystemFillColorCriticalBrush}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsConnected}" Value="True">
-                                        <Setter Property="Fill" Value="{ui:ThemeResource SystemFillColorSuccessBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Ellipse.Style>
-                    </Ellipse>
-                    <StackPanel>
-                        <TextBlock Text="{Binding DeviceTitle}"
-                                   FontSize="14"
-                                   FontWeight="SemiBold"
-                                   TextTrimming="CharacterEllipsis"
-                                   MaxWidth="190"
-                                   HorizontalAlignment="Left" />
-                        <TextBlock Text="{Binding StatusText}"
-                                   FontSize="11"
-                                   Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
-                    </StackPanel>
+                <Ellipse Grid.Column="0"
+                         Width="10" Height="10"
+                         Margin="0,0,8,0"
+                         VerticalAlignment="Center"
+                         AutomationProperties.Name="{Binding StatusText}">
+                    <Ellipse.Style>
+                        <Style TargetType="Ellipse">
+                            <Setter Property="Fill" Value="{ui:ThemeResource SystemFillColorCriticalBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                    <Setter Property="Fill" Value="{ui:ThemeResource SystemFillColorSuccessBrush}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsConnecting}" Value="True">
+                                    <Setter Property="Fill" Value="{ui:ThemeResource SystemFillColorCautionBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Ellipse.Style>
+                </Ellipse>
+
+                <StackPanel Grid.Column="1" Margin="0,0,8,0" VerticalAlignment="Center">
+                    <ui:TextBlock Text="{Binding DeviceTitle}"
+                                  FontTypography="BodyStrong"
+                                  Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                  TextTrimming="CharacterEllipsis"
+                                  HorizontalAlignment="Left"
+                                  ToolTip="{Binding DeviceTitle}" />
+                    <ui:TextBlock Text="{Binding StatusText}"
+                                  FontTypography="Caption"
+                                  Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                                  TextTrimming="CharacterEllipsis"
+                                  HorizontalAlignment="Left" />
                 </StackPanel>
 
-                <ui:Button Grid.Column="1"
-                           Content="Dashboard"
+                <ui:Button Grid.Column="2"
                            Click="OpenDashboard_Click"
-                           Appearance="Primary"
-                           Padding="10,4"
-                           FontSize="12"
+                           Appearance="Transparent"
+                           Width="32"
+                           Height="32"
+                           Padding="0"
                            VerticalAlignment="Center"
-                           ToolTip="Open the WinMelody dashboard">
+                           ToolTip="Open WinMelody dashboard"
+                           AutomationProperties.Name="Open WinMelody dashboard">
                     <ui:Button.Icon>
-                        <ui:SymbolIcon Symbol="AppGeneric24" />
+                        <ui:SymbolIcon Symbol="Window24" />
                     </ui:Button.Icon>
                 </ui:Button>
             </Grid>
@@ -84,13 +95,22 @@
                        Stretch="Uniform"
                        Margin="0,0,12,0"
                        VerticalAlignment="Center"
-                       RenderOptions.BitmapScalingMode="HighQuality" />
+                       RenderOptions.BitmapScalingMode="HighQuality"
+                       AutomationProperties.Name="{Binding DeviceTitle, StringFormat={}{0} artwork}" />
 
                 <UniformGrid Grid.Column="1" Columns="3">
                     <StackPanel HorizontalAlignment="Center">
-                        <TextBlock Text="Left" FontSize="10" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
-                        <TextBlock Text="{Binding LeftBatteryText}" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" />
-                        <ProgressBar Value="{Binding LeftBatteryProgress, Mode=OneWay}" Maximum="100" Height="3" Margin="0,4,6,0">
+                        <ui:TextBlock Text="Left"
+                                      FontTypography="Caption"
+                                      Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                                      HorizontalAlignment="Center" />
+                        <ui:TextBlock Text="{Binding LeftBatteryText}"
+                                      FontTypography="Subtitle"
+                                      Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                      HorizontalAlignment="Center" />
+                        <ProgressBar Value="{Binding LeftBatteryProgress, Mode=OneWay}"
+                                     Maximum="100" Height="3" Margin="0,4,6,0"
+                                     AutomationProperties.Name="Left earbud battery">
                             <ProgressBar.Style>
                                 <Style TargetType="ProgressBar">
                                     <Style.Triggers>
@@ -103,9 +123,17 @@
                         </ProgressBar>
                     </StackPanel>
                     <StackPanel HorizontalAlignment="Center">
-                        <TextBlock Text="Case" FontSize="10" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
-                        <TextBlock Text="{Binding CaseBatteryText}" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" />
-                        <ProgressBar Value="{Binding CaseBatteryProgress, Mode=OneWay}" Maximum="100" Height="3" Margin="0,4,6,0">
+                        <ui:TextBlock Text="Case"
+                                      FontTypography="Caption"
+                                      Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                                      HorizontalAlignment="Center" />
+                        <ui:TextBlock Text="{Binding CaseBatteryText}"
+                                      FontTypography="Subtitle"
+                                      Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                      HorizontalAlignment="Center" />
+                        <ProgressBar Value="{Binding CaseBatteryProgress, Mode=OneWay}"
+                                     Maximum="100" Height="3" Margin="0,4,6,0"
+                                     AutomationProperties.Name="Case battery">
                             <ProgressBar.Style>
                                 <Style TargetType="ProgressBar">
                                     <Style.Triggers>
@@ -118,9 +146,17 @@
                         </ProgressBar>
                     </StackPanel>
                     <StackPanel HorizontalAlignment="Center">
-                        <TextBlock Text="Right" FontSize="10" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
-                        <TextBlock Text="{Binding RightBatteryText}" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" />
-                        <ProgressBar Value="{Binding RightBatteryProgress, Mode=OneWay}" Maximum="100" Height="3" Margin="0,4,6,0">
+                        <ui:TextBlock Text="Right"
+                                      FontTypography="Caption"
+                                      Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                                      HorizontalAlignment="Center" />
+                        <ui:TextBlock Text="{Binding RightBatteryText}"
+                                      FontTypography="Subtitle"
+                                      Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                      HorizontalAlignment="Center" />
+                        <ProgressBar Value="{Binding RightBatteryProgress, Mode=OneWay}"
+                                     Maximum="100" Height="3" Margin="0,4,6,0"
+                                     AutomationProperties.Name="Right earbud battery">
                             <ProgressBar.Style>
                                 <Style TargetType="ProgressBar">
                                     <Style.Triggers>
@@ -135,22 +171,21 @@
                 </UniformGrid>
             </Grid>
 
-            <TextBlock Text="{Binding WearStateText}"
-                       Visibility="{Binding HasWearStateText, Converter={StaticResource BoolToVisibility}}"
-                       FontSize="11"
-                       Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
-                       TextWrapping="Wrap"
-                       Margin="0,8,0,0" />
+            <ui:TextBlock Text="{Binding WearStateText}"
+                          Visibility="{Binding HasWearStateText, Converter={StaticResource BoolToVisibility}}"
+                          FontTypography="Caption"
+                          Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                          TextWrapping="Wrap"
+                          Margin="0,8,0,0" />
 
             <!-- Quick ANC actions, capability-gated -->
             <StackPanel Visibility="{Binding ShowAnc, Converter={StaticResource BoolToVisibility}}" Margin="0,12,0,0">
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                     <ui:SymbolIcon Symbol="Headset24" FontSize="13" Margin="0,0,6,0"
                                    Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Text="Noise control"
-                               FontSize="11"
-                               FontWeight="SemiBold"
-                               Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                    <ui:TextBlock Text="Noise control"
+                                  FontTypography="Caption"
+                                  Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
                 <ItemsControl ItemsSource="{Binding AncGroups}" IsEnabled="{Binding CanControlDevice}">
                     <ItemsControl.ItemsPanel>
@@ -163,8 +198,7 @@
                             <ui:Button Content="{Binding Label}"
                                        Command="{Binding DataContext.SelectAncOptionCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
                                        CommandParameter="{Binding}"
-                                       Padding="10,4"
-                                       FontSize="12"
+                                       Padding="8,4"
                                        Margin="0,0,6,6"
                                        Style="{StaticResource SelectablePillButtonStyle}" />
                         </DataTemplate>
@@ -173,28 +207,18 @@
             </StackPanel>
 
             <!-- Disconnected hint -->
-            <TextBlock Text="Open the dashboard to connect your earbuds."
-                       TextWrapping="Wrap"
-                       FontSize="11"
-                       Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
-                       Margin="0,10,0,0">
-                <TextBlock.Style>
-                    <Style TargetType="TextBlock">
-                        <Setter Property="Visibility" Value="Collapsed" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsConnected}" Value="False">
-                                <Setter Property="Visibility" Value="Visible" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </TextBlock.Style>
-            </TextBlock>
+            <ui:TextBlock Text="Open the dashboard to connect your earbuds."
+                          Visibility="{Binding ShowDisconnectedHint, Converter={StaticResource BoolToVisibility}}"
+                          FontTypography="Caption"
+                          Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                          TextWrapping="Wrap"
+                          Margin="0,10,0,0" />
 
-            <TextBlock Text="Using placeholder artwork"
-                       Visibility="{Binding IsPlaceholderArtwork, Converter={StaticResource BoolToVisibility}}"
-                       FontSize="10"
-                       Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}"
-                       Margin="0,4,0,0" />
+            <ui:TextBlock Text="Using placeholder artwork"
+                          Visibility="{Binding IsPlaceholderArtwork, Converter={StaticResource BoolToVisibility}}"
+                          FontTypography="Caption"
+                          Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}"
+                          Margin="0,4,0,0" />
         </StackPanel>
     </Border>
 </Window>

@@ -59,3 +59,44 @@ Manual review checklist: connect OnePlus Buds 3 (`063C14`); check header/battery
 - Toast stacking (two simultaneous popups) and fullscreen/game/DND suppression are not implemented; low-battery OS notification via Windows App SDK and global hotkeys/game-detection remain follow-ups.
 - Touch-controls are read-only (remapping research-gated); dual-device v2 management is read-only; custom EQ editor is not surfaced; official artwork fetch path remains the existing runtime service with placeholder fallback.
 - The default `SystemThemeWatcher`/`ThemesDictionary` initial dark theme is applied before any window opens; `--tray` startup without a window relies on the flyout watcher once shown.
+
+### 2026-12-20 — native-look pass (theme, typography, flyout hierarchy, accessibility, encoding)
+
+**Outcome by item**
+
+1. **Theme follows Windows at startup.**
+   - Investigated: `App.xaml` had a bootstrap `<ui:ThemesDictionary Theme="Dark" />`; `MainWindow` and `HoverWindow` called `SystemThemeWatcher.Watch(this)` (default backdrop `Mica` in WPF-UI 4.3), `ToastWindow` had no watcher, and the hardcoded dark was only replaced when a watched window applied the system theme (late/possibly wrong for toasts or `--tray`).
+   - Fix: `App.OnStartup` now calls `ApplicationThemeManager.ApplySystemTheme(true)` (verified API in WPF-UI 4.3 XML/reflection) before `_host.StartAsync()` and before any window is created; `ThemesDictionary Theme="Dark"` remains only as bootstrap resources (documented in `App.xaml`) and is replaced synchronously so the first show uses Windows light/dark plus accent. `MainWindow` watches with `WindowBackdropType.Mica`, `HoverWindow` and `ToastWindow` watch with `WindowBackdropType.None` (layered popups must not receive DWM backdrops) and unwatch on closing, avoiding Watcher exceptions at handle destruction.
+   - Runtime checks: harness forced `ApplicationThemeManager.Apply(ApplicationTheme.Light)` and verified dashboard/flyout/toast resolve light theme resources and readable text; live Light→Dark switch also verified via dynamic theme resources. Real machine is currently in Windows dark mode, so a real light-OS startup was not observed on hardware. Found that WPF-UI 4.3 `ui:TextBlock.Appearance` caches its foreground at creation and does not follow live theme changes (`#FF` stale vs `#E4000000`/`#FFFFFFFF` for dynamic resources); we kept `FontTypography` and bound `Foreground` to `{ui:ThemeResource ...}` so text updates live in both directions.
+
+2. **Typography.**
+   - Verified in installed WPF-UI 4.3 (`Wpf.Ui.xml` + assembly reflection): `Wpf.Ui.Controls.TextBlock` exists with `FontTypography` enum `Caption, Body, BodyStrong, Subtitle, Title, TitleLarge, Display` and `Appearance`/`TextColor` (`Primary/Secondary/Tertiary/Disabled`). No fallback was needed; all text in `MainWindow`, `HoverWindow` and `ToastWindow` now uses `ui:TextBlock` with verified `FontTypography` values (no ad-hoc `FontSize`/`FontWeight` text styling remains; only `SymbolIcon` sizes and layout dimensions use sizes).
+   - Mapping: device title → `Subtitle` (dashboard) / `BodyStrong` (flyout, toast); status/values/section titles → `BodyStrong`; body/touch summaries/details values → `Body`; descriptions/labels/hints/battery labels → `Caption`; battery numbers → `Subtitle` dashboard/flyout and `BodyStrong` toast. Shared styles in `App.xaml` (`SectionTitleStyle`, `SecondaryTextStyle`, `BodyTextStyle`) now target `ui:TextBlock`; readable hints use Secondary instead of Tertiary.
+
+3. **Flyout hierarchy.**
+   - `Dashboard` button is now an icon-only ghost (`Appearance="Transparent"`, `Window24`, tooltip and `AutomationProperties.Name="Open WinMelody dashboard"`); the only `Primary` accent in `HoverWindow` is the selected ANC pill.
+   - Flyout width changed 340 → 360 DIP (within the ~320–360 target) with 8,4 ANC pill padding so the 063C14 pills stay on one row; battery values use `Subtitle`; device name uses `BodyStrong` in a star-sized grid column with `TextTrimming=CharacterEllipsis` and tooltip. Harness measured `realme TechLife Buds T500 Pro` at 193.7 DIP fitting its 193.7 DIP column (no clipping) and screenshot-checked both themes.
+   - DPI concepts: WPF layout is in DIPs so 100/125/150% scaling preserves the same layout; `WindowPlacement` already uses `Screen.WorkingArea` + `GetDpiForWindow` scaling. Skeleton blocks in the scanning card no longer use fixed 180/240 DIP widths; they stretch with right margins so they cannot clip at the 480 DIP minimum window width. Physical 125/150% multi-monitor placement remains a hardware review item.
+
+4. **Flyout chrome evaluation (decision: keep custom layered card).**
+   - Evidence: WPF-UI 4.3 exposes `WindowBackdropType` (`None, Auto, Mica, Acrylic, Tabbed`), `WindowBackdrop.ApplyBackdrop(Window, WindowBackdropType)`/`IsSupported`, `FluentWindow.WindowBackdropType`, and `SystemThemeWatcher.Watch` defaulting to `Mica`. DWM system backdrops require a non-layered top-level window; `HoverWindow`/`ToastWindow` use `AllowsTransparency="True"` for per-pixel rounded `PopupCardStyle` corners, `DropShadowEffect`, and whole-window slide/fade (`Window.Opacity` animations). Switching to a non-transparent Mica/Acrylic window would sacrifice the 140–200 ms fade or require a hard rectangular shadow/background shell, and `FluentWindow` chrome is unnecessary for a titlebar-less popup. Decision: keep the layered custom `PopupCardStyle` card (opaque `SolidBackgroundFillColorSecondaryBrush` works in light/dark), keep `Dashboard` on `Mica`, and pass `WindowBackdropType.None` to the popup theme watchers so theme/accent still follow Windows without DWM backdrop attempts.
+
+5. **Accessibility and state hygiene.**
+   - Added `AutomationProperties.Name` to Left/Case/Right battery `ProgressBar`s (dashboard and flyout), connection status dot/pill and flyout dot (bound to status text), title-bar device ComboBox and Refresh button, spatial-audio ComboBox, all setting toggles, flyout icon-only Dashboard button, and decorative-images naming where useful. WPF-UI 4.3 title-bar caption buttons (`PART_MinimizeButton`, `PART_MaximizeButton`, `PART_CloseButton`, `PART_HelpButton`) and the InfoBar dismiss button are icon-only template controls with empty automation names; `MainWindow` code-behind now labels them when loaded/visible (`Minimize WinMelody`, `Maximize or restore WinMelody`, `Hide WinMelody to tray`, `WinMelody help`, `Dismiss error notification`). Harness verified UI Automation peer names for InfoBar and title-bar buttons, flyout Dashboard button, and battery/status names.
+   - Replaced the `HoverWindow` disconnected-hint style-trigger hack with `MainViewModel.ShowDisconnectedHint => !IsConnected`, notified with connection state changes; harness verified hidden when connected and visible after disconnect.
+
+6. **Encoding check.**
+   - Byte-level check: `MainWindow.xaml` ellipsis is valid UTF-8 `e2 80 a6` (U+2026); `App.xaml`, `MainWindow.xaml`, `HoverWindow.xaml`, `ToastWindow.xaml` decode as UTF-8 without BOM, zero U+FFFD and zero mojibake markers. The earlier replacement glyphs were console-output artifacts only.
+
+**Verification for this pass**
+
+- `dotnet build`: succeeded, 0 warnings, 0 errors.
+- `dotnet run --project tools\catalog-check\CatalogCheck.csproj`: `OK: 3743 catalog checks passed`.
+- Temporary fake-`IPodManager` WPF harness run twice (forced Light theme and native Dark theme): `UI CHECK OK`, **no binding errors** in either theme; exercised command paths, flyout open/close animations, long model name fit, `ShowDisconnectedHint` visibility, accessibility names, and forced light/dark live theme switching; screenshots reviewed for dashboard, flyout (connected/long-name/disconnected), toast and empty state in both themes.
+- Brief real `BudsTrayApp.exe` launch (6 s): responsive, `WinMelody` window alive, normal startup log only (machine in Windows dark mode).
+
+**Remaining review items**
+
+- Physical `063C14` review of live ANC/EQ/spatial/bass/dual/wear/find commands, battery reports, disconnect transitions and tray click/Escape/DPI behaviour remains for the user.
+- A real Windows light-mode first launch and live OS theme toggle should be observed on hardware (harness forced light theme because the test machine is dark); mixed-DPI/multi-monitor/auto-hide-taskbar placement still needs visual confirmation with a PerMonitorV2 manifest (follow-up).
+- Existing follow-ups unchanged: toast stacking/fullscreen-DND suppression, hotkeys/game detection, low-battery OS notification via Windows App SDK, touch remapping/dual-device v2 management, custom EQ editor, official artwork fallback.

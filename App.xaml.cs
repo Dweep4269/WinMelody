@@ -13,6 +13,7 @@ using BudsTrayApp.UI.Tray;
 using BudsTrayApp.UI.ViewModels;
 using BudsTrayApp.Core.Helpers;
 using Serilog;
+using Wpf.Ui.Appearance;
 
 namespace BudsTrayApp;
 
@@ -56,6 +57,18 @@ public partial class App : System.Windows.Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // Replace the bootstrap theme dictionary with the Windows light/dark theme and accent
+        // before any window is created, so light mode never shows a dark first frame.
+        try
+        {
+            ApplicationThemeManager.ApplySystemTheme(true);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Error(ex, "Applying the Windows system theme failed");
+        }
+
         await _host.StartAsync();
 
         _trayManager = _host.Services.GetRequiredService<TrayIconManager>();

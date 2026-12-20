@@ -221,6 +221,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public bool ShowScanningState => !ShowDeviceContent && IsScanning;
     public bool ShowEmptyState => !ShowDeviceContent && !IsScanning && !IsConnecting;
     public bool ShowConnectionError => ConnectionState == ConnectionState.Error && !IsConnected && SelectedDevice != null;
+    public bool ShowDisconnectedHint => !IsConnected;
 
     public MainViewModel(IPodManager podManager, IEarbudAssetService assetService)
     {
@@ -1113,6 +1114,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowScanningState));
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(ShowConnectionError));
+        OnPropertyChanged(nameof(ShowDisconnectedHint));
     }
 
     private static string FormatBattery(int value) => value >= 0 ? $"{value}%" : UnknownBatteryText;
